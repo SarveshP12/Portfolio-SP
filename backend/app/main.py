@@ -1,0 +1,75 @@
+"""FastAPI application (modular monolith).
+
+Run locally:  uvicorn app.main:app --reload --port 8000
+The Next.js app proxies /api/backend/* to this service.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from sqlalchemy import text
+
+from app.api import auth, documentation, public, repositories, webhooks
+from app.config import get_settings
+from app.db import get_engine, get_sessionmaker
+from app.intelligence.documentation_versioning_service import fail_stale_versions
+from app.services.sync import fail_stale_scans
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    try:
+        fail_stale_scans()
+        with get_sessionmaker()() as db:
+            fail_stale_versions(db, get_settings().docs_stale_after_minutes)
+    except Exception:  # noqa: BLE001 - DB may be unmigrated; /health reports it
+        logging.getLogger("sarvesh_os").warning("Could not check for stale jobs (is the database migrated?)")
+    yield
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    is_prod = settings.environment == "production"
+    app = FastAPI(
+        title="SARVESH.OS backend",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None,
+        openapi_url=None if is_prod else "/openapi.json",
+    )
+    # No CORS middleware on purpose: the browser only reaches this API
+    # same-origin through the Next.js proxy.
+    app.include_router(auth.router)
+    app.include_router(auth.integration_router)
+    app.include_router(repositories.router)
+    app.include_router(webhooks.router)
+    app.include_router(public.router)
+    app.include_router(documentation.router)
+
+    @app.get("/health", tags=["health"])
+    def health() -> dict:
+        db_ok = True
+        try:
+            with get_engine().connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except Exception:  # noqa: BLE001
+            db_ok = False
+        return {
+            "status": "ok" if db_ok else "degraded",
+            "database": db_ok,
+            "github_oauth_configured": settings.github_configured,
+            "webhooks_configured": bool(settings.github_webhook_secret),
+            "encryption_configured": bool(settings.token_encryption_key),
+        }
+
+    return app
+
+
+app = create_app()

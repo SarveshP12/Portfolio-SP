@@ -1,0 +1,74 @@
+# ---------------------------------------------------------------------------
+# Dependencies
+# ---------------------------------------------------------------------------
+/node_modules
+backend/.venv/
+.venv/
+venv/
+
+# ---------------------------------------------------------------------------
+# Build output
+# ---------------------------------------------------------------------------
+/.next/
+/out/
+/build
+next-env.d.ts
+*.tsbuildinfo
+*.egg-info/
+dist/
+
+# ---------------------------------------------------------------------------
+# Secrets and credentials — never commit
+# ---------------------------------------------------------------------------
+.env*
+!.env.example
+!backend/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+credentials*.json
+service-account*.json
+*.secret
+secrets.*
+.npmrc
+.pypirc
+.netrc
+
+# ---------------------------------------------------------------------------
+# Local databases and runtime data
+# ---------------------------------------------------------------------------
+*.db
+*.sqlite
+*.sqlite3
+backend/local.db*
+pgdata/
+
+# ---------------------------------------------------------------------------
+# Test and tool caches / reports
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+
+# ---------------------------------------------------------------------------
+# OS / editor
+# ---------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+npm-debug.log*
+.vscode/*
+!.vscode/extensions.json
+.idea/
