@@ -22,6 +22,8 @@ os.environ["GITHUB_WEBHOOK_SECRET"] = "test-webhook-secret"
 os.environ["ADMIN_GITHUB_USER_IDS"] = str(ADMIN_ID)
 os.environ["VIEWER_GITHUB_USER_IDS"] = str(VIEWER_ID)
 os.environ["APP_URL"] = "http://localhost:3000"
+os.environ["JOBS_EXECUTION"] = "inline"
+os.environ["LOG_FORMAT"] = "text"
 os.environ["SCAN_MAX_FILE_BYTES"] = "4096"
 
 from app.config import get_settings  # noqa: E402

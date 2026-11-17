@@ -218,12 +218,12 @@ def test_webhook_signature_and_push(client, github):
     assert bad.status_code == 401
 
     ok = _webhook(client, "push", {"ref": "refs/heads/main", "repository": {"id": REPO_ID}}, "d2")
-    assert ok.status_code == 200 and ok.json()["outcome"] == "queued 1 scan(s)"
+    assert ok.status_code == 200 and ok.json()["outcome"] == "recorded push; queued 1 scan(s)"
     dup = _webhook(client, "push", {"ref": "refs/heads/main", "repository": {"id": REPO_ID}}, "d2")
     assert dup.json()["duplicate"] is True
 
     other = _webhook(client, "push", {"ref": "refs/heads/feature/x", "repository": {"id": REPO_ID}}, "d3")
-    assert other.json()["outcome"] == "ignored"
+    assert other.json()["outcome"] == "recorded push; queued 0 scan(s)"  # activity only, no scan
     triggers = [s["trigger"] for s in client.get(f"/repositories/{repo_id}/scans").json()["scans"]]
     assert triggers == ["webhook", "import"]
 
