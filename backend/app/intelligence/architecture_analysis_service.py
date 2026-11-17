@@ -5,9 +5,10 @@ entity, dependency, external_service. Edges: contains, imports, calls,
 depends_on, exposes, reads_from, writes_to, inherits_from. Every node and edge
 records the source file (and line where one exists).
 
-Call and inheritance edges are resolved by name — first within the file, then
-through the file's resolved internal imports. Unresolvable targets produce no
-edge (nothing is guessed).
+Call and inheritance edges come from call_graph.Resolver, which records a
+confidence (high / medium) and resolution method for each; calls it cannot
+resolve are kept as unresolved call sites (never turned into guessed edges).
+Persistence and versioning live in graph_versioning.py.
 """
 
 from __future__ import annotations
@@ -17,14 +18,10 @@ from dataclasses import dataclass, field
 from posixpath import dirname
 from typing import Any
 
-from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
-
+from app.intelligence.call_graph import ResolvedCall, resolve_calls
 from app.intelligence.code_analysis_service import AnalysedFile
 from app.intelligence.dependency_analysis_service import DependencyReport
-from app.models import CodeAnalysis, GraphEdge, GraphNode
 
-MAX_CALL_EDGES = 20_000
 FRONTEND_IMPORTS = ("react", "react-dom", "next", "vue", "svelte", "@angular/core", "solid-js", "preact")
 BACKEND_IMPORTS = ("express", "fastify", "koa", "hono", "@nestjs/core", "fastapi", "flask", "django", "starlette")
 SYMBOL_PRIORITY = {"class": 0, "component": 1, "function": 2, "method": 3}
@@ -74,6 +71,7 @@ class ArchitectureModel:
     file_fan_in: Counter[str]
     symbol_degree: Counter[str]
     stats: dict[str, Any]
+    call_sites: list[ResolvedCall] = field(default_factory=list)
 
 
 def _module_of(path: str) -> str:
@@ -111,15 +109,12 @@ def classify_layer(path: str, f: AnalysedFile) -> str:
     return "other"
 
 
-def build_graph(files: dict[str, AnalysedFile], deps: DependencyReport, max_symbols: int) -> ArchitectureModel:
+def build_graph(
+    files: dict[str, AnalysedFile], deps: DependencyReport, max_symbols: int, max_call_sites: int = 200_000
+) -> ArchitectureModel:
     g = Graph()
     layers: dict[str, str] = {}
     sym_by_file: dict[str, dict[str, str]] = defaultdict(dict)  # path -> name/qualname -> node key
-    imported_names: dict[str, dict[str, str]] = defaultdict(dict)  # importer -> imported name -> target path
-
-    for d in deps.internal:
-        for n in d.get("names") or []:
-            imported_names[d["source"]][n] = d["target"]
 
     # Symbol budget: keep the most informative symbols when a repository is huge.
     all_syms = [(p, s) for p, f in files.items() for s in f.analysis.get("symbols", [])]
@@ -198,19 +193,6 @@ def build_graph(files: dict[str, AnalysedFile], deps: DependencyReport, max_symb
         for u in uses[:50]:
             g.edge(f"file:{u['path']}", sk, "depends_on", u["path"], u.get("line"), via=u.get("via"))
 
-    def resolve(path: str, name: str) -> str | None:
-        short = name.split("(")[0].split(".")[-1]
-        if not short:
-            return None
-        local = sym_by_file[path].get(short)
-        if local:
-            return local
-        head = name.split(".")[0]
-        target_path = imported_names[path].get(short) or imported_names[path].get(head)
-        if target_path:
-            return sym_by_file[target_path].get(short)
-        return None
-
     # Entities (merged by table name across definitions).
     entity_keys: dict[str, str] = {}
     for path, f in files.items():
@@ -245,9 +227,23 @@ def build_graph(files: dict[str, AnalysedFile], deps: DependencyReport, max_symb
                 if rk:
                     g.edge(ent_key, rk, "depends_on", path, e.get("start"), relation="foreign key")
 
-    # Endpoints, inheritance, data access, calls.
-    call_edges: Counter[tuple[str, str]] = Counter()
-    call_lines: dict[tuple[str, str], tuple[str, int]] = {}
+    # Call graph, inheritance and endpoint handlers are resolved by the Resolver (call_graph.py).
+    node_kind = {k: n["kind"] for k, n in g.nodes.items()}
+    sites, call_stats = resolve_calls(files, deps, sym_by_file, node_kind, max_sites=max_call_sites)
+    resolver_inheritance = call_stats.pop("inheritance", [])
+    for src_key, bases in resolver_inheritance:
+        for base_key, confidence in bases:
+            n = g.nodes.get(src_key)
+            g.edge(
+                src_key,
+                base_key,
+                "inherits_from",
+                n["file_path"] if n else None,
+                n["start"] if n else None,
+                confidence=confidence,
+                resolution="class_hierarchy",
+            )
+
     for path, f in files.items():
         a = f.analysis
         fk = f"file:{path}"
@@ -264,16 +260,8 @@ def build_graph(files: dict[str, AnalysedFile], deps: DependencyReport, max_symb
                 framework=ep.get("framework"),
                 handler=ep.get("handler"),
             )
-            handler = resolve(path, ep.get("handler") or "") if ep.get("handler") else None
+            handler = sym_by_file[path].get(ep.get("handler") or "") if ep.get("handler") else None
             g.edge(handler or fk, ek, "exposes", path, ep.get("line"))
-        for s in a.get("symbols", []):
-            if s["kind"] != "class":
-                continue
-            src = sym_by_file[path].get(s["qualname"])
-            for base in s.get("bases") or []:
-                target = resolve(path, base.split("[")[0].split("<")[0])
-                if src and target:
-                    g.edge(src, target, "inherits_from", path, s["start"])
         for acc in a.get("data_access", []):
             target = entity_keys.get(str(acc["target"]).lower())
             if target is None:
@@ -296,16 +284,37 @@ def build_graph(files: dict[str, AnalysedFile], deps: DependencyReport, max_symb
                 acc.get("line"),
                 via=acc.get("via"),
             )
-        for c in a.get("calls", []):
-            caller = sym_by_file[path].get(c["caller"]) or fk
-            target = resolve(path, c["callee"])
-            if target and target != caller:
-                call_edges[(caller, target)] += 1
-                call_lines.setdefault((caller, target), (path, c["line"]))
 
-    for (src, dst), count in call_edges.most_common(MAX_CALL_EDGES):
-        p, line = call_lines[(src, dst)]
-        g.edge(src, dst, "calls", p, line, count=count)
+    # Resolved calls become graph edges (aggregated per caller→callee); every call site is kept separately.
+    rank = {"high": 2, "medium": 1}
+    agg: dict[tuple[str, str], dict[str, Any]] = {}
+    for site in sites:
+        if site.callee_key is None or site.callee_key not in g.nodes or site.caller_key not in g.nodes:
+            continue
+        cur = agg.get((site.caller_key, site.callee_key))
+        if cur is None:
+            agg[(site.caller_key, site.callee_key)] = {
+                "count": 1,
+                "confidence": site.confidence,
+                "resolution": site.resolution,
+                "path": site.path,
+                "line": site.line,
+            }
+        else:
+            cur["count"] += 1
+            if rank.get(site.confidence, 0) > rank.get(cur["confidence"], 0):
+                cur["confidence"], cur["resolution"] = site.confidence, site.resolution
+    for (src, dst), info in agg.items():
+        g.edge(
+            src,
+            dst,
+            "calls",
+            info["path"],
+            info["line"],
+            count=info["count"],
+            confidence=info["confidence"],
+            resolution=info["resolution"],
+        )
 
     degree: Counter[str] = Counter()
     for e in g.edges:
@@ -318,49 +327,18 @@ def build_graph(files: dict[str, AnalysedFile], deps: DependencyReport, max_symb
         "edges": Counter(e["kind"] for e in g.edges),
         "layers": Counter(layers.values()),
         "unresolved_imports": len(deps.unresolved),
+        "calls": call_stats,
     }
     module_deps = [{"source": s, "target": t, "imports": n} for (s, t), n in module_counter.most_common(80)]
     return ArchitectureModel(
-        g, layers, module_deps, fan_in, degree, {k: dict(v) if isinstance(v, Counter) else v for k, v in stats.items()}
+        g,
+        layers,
+        module_deps,
+        fan_in,
+        degree,
+        {k: dict(v) if isinstance(v, Counter) else v for k, v in stats.items()},
+        sites,
     )
-
-
-def persist_graph(db: Session, analysis: CodeAnalysis, model: ArchitectureModel) -> None:
-    """Replace the repository's stored graph with this analysis's graph."""
-    old = select(CodeAnalysis.id).where(
-        CodeAnalysis.repository_id == analysis.repository_id, CodeAnalysis.id != analysis.id
-    )
-    db.execute(delete(GraphEdge).where(GraphEdge.analysis_id.in_(old)))
-    db.execute(delete(GraphNode).where(GraphNode.analysis_id.in_(old)))
-    rows: dict[str, GraphNode] = {}
-    for key, n in model.graph.nodes.items():
-        rows[key] = GraphNode(
-            analysis_id=analysis.id,
-            repository_id=analysis.repository_id,
-            node_key=key[:1000],
-            kind=n["kind"],
-            name=n["name"],
-            file_path=n["file_path"],
-            start_line=n["start"],
-            end_line=n["end"],
-            properties=_jsonable(n["properties"]),
-        )
-    db.add_all(rows.values())
-    db.flush()
-    db.add_all(
-        GraphEdge(
-            analysis_id=analysis.id,
-            repository_id=analysis.repository_id,
-            source_id=rows[e["source"]].id,
-            target_id=rows[e["target"]].id,
-            kind=e["kind"],
-            file_path=e["file_path"],
-            line=e["line"],
-            properties=_jsonable(e["properties"]),
-        )
-        for e in model.graph.edges
-    )
-    db.flush()
 
 
 def _jsonable(props: dict[str, Any]) -> dict[str, Any]:

@@ -14,7 +14,9 @@ from app.api.serializers import iso
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.intelligence import documentation_versioning_service as versioning
-from app.intelligence.pipeline import run_documentation
+from app.jobs.dispatch import dispatch
+from app.jobs.handlers import enqueue_documentation_job
+from app.jobs.queue import JobAlreadyActive
 from app.models import (
     CodeAnalysis,
     DocumentationVersion,
@@ -76,20 +78,21 @@ def _version(db: Session, version_id: int) -> DocumentationVersion:
 def generate(
     repository_id: int,
     background: BackgroundTasks,
-    _: Principal = Depends(require_admin),
+    principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     repo = _repo(db, repository_id)
     if repo.integration.status == "disconnected":
         raise HTTPException(status.HTTP_409_CONFLICT, "GitHub is disconnected; reconnect to generate documentation.")
     try:
-        version = versioning.create_version(db, repo, "manual")
-    except versioning.DocumentationBusy as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        version, job = enqueue_documentation_job(db, settings, repo, "manual", principal.github_login)
+    except (versioning.DocumentationBusy, JobAlreadyActive) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Documentation generation is already queued or running.") from exc
     except versioning.InvalidTransition as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    background.add_task(run_documentation, version.id)
-    return {"version": version_out(version)}
+    dispatch(background, settings, job.id)
+    return {"version": version_out(version), "job_id": job.id}
 
 
 @router.get("/repositories/{repository_id}/documentation")

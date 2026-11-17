@@ -52,7 +52,20 @@ def test_static_documentation_is_evidence_backed(client, github):
     version = doc["version"]
     assert version["status"] == "succeeded" and version["generator"] == "static-analysis"
     assert version["commit_sha"] == github.head_sha
-    assert [s["key"] for s in doc["sections"]] == ["overview", "architecture", "codebase", "engineering", "ai_ml"]
+    assert [s["key"] for s in doc["sections"]] == [
+        "overview",
+        "architecture",
+        "codebase",
+        "engineering",
+        "ai_ml",
+        "diagrams",
+    ]
+    diagrams = {c["subsection_key"]: c for c in _claims(doc, "diagrams") if c["kind"] == "diagram"}
+    assert (
+        diagrams["database"]["data"]["mermaid"].startswith("erDiagram")
+        and "items" in diagrams["database"]["data"]["mermaid"]
+    )
+    assert diagrams["api_flow"]["data"]["mermaid"].startswith("flowchart") and diagrams["api_flow"]["evidence"]
 
     # Every verified/inferred claim carries evidence pinned to the commit; gaps are explicit.
     for section in doc["sections"]:
@@ -149,7 +162,7 @@ def test_versioning_reuse_and_change_detection(client, github):
     # Same commit → nothing regenerated.
     client.post(f"/repositories/{repo_id}/sync", headers=CSRF)
     v2 = _generate(client, repo_id)["version"]
-    assert (v2["version_number"], v2["sections_reused"], v2["sections_regenerated"]) == (2, 5, 0)
+    assert (v2["version_number"], v2["sections_reused"], v2["sections_regenerated"]) == (2, 6, 0)
     assert v2["changed_files"]["modified"] == 0 and v2["changed_files"]["base_version"] == 1
 
     # New commit touching one backend file → affected sections regenerate, history is preserved.
@@ -162,7 +175,7 @@ def test_versioning_reuse_and_change_detection(client, github):
     v3 = versions[0]
     assert v3["version_number"] == 3 and v3["trigger"] == "scan" and v3["commit_sha"] == github.head_sha
     assert v3["changed_files"]["modified"] == 1 and v3["changed_files"]["sample"] == ["backend/app/main.py"]
-    assert 0 < v3["sections_regenerated"] < 5 and v3["sections_reused"] >= 1
+    assert 0 < v3["sections_regenerated"] < 6 and v3["sections_reused"] >= 1
     doc3 = client.get(f"/documentation/{v3['id']}").json()
     assert ("GET", "/status") in {
         (c["data"].get("method"), c["data"].get("route")) for c in _claims(doc3, "codebase", "api")
