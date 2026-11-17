@@ -104,6 +104,7 @@ class _Walker:
         self.scope: list[str] = []
         self.is_jsx_file = path.lower().endswith((".tsx", ".jsx"))
         self.imported: set[str] = set()
+        self.class_depth = 0
 
     def text(self, node: Node | None, limit: int = 160) -> str:
         if node is None:
@@ -196,9 +197,17 @@ class _Walker:
             return
         t = node.type
         pushed = False
+        prev_class_depth = self.class_depth
 
         if t == "export_statement":
             exported = True
+            if any(c.type == "default" for c in node.children):
+                decl = node.child_by_field_name("declaration")
+                target = decl.child_by_field_name("name") if decl is not None else None
+                if target is None:
+                    target = next((c for c in node.named_children if c.type == "identifier"), None)
+                if target is not None:
+                    self.out["default_export"] = self.text(target, 120)
         elif t == "import_statement":
             src = self.string_value(node.child_by_field_name("source"))
             if src:
@@ -208,12 +217,17 @@ class _Walker:
                     for c in clause.named_children:
                         if c.type == "identifier":
                             names.append(self.text(c))
+                            self.alias(self.text(c), src, "default", node)
                         elif c.type == "named_imports":
                             for spec in c.named_children:
-                                alias = spec.child_by_field_name("alias") or spec.child_by_field_name("name")
+                                orig = spec.child_by_field_name("name")
+                                alias = spec.child_by_field_name("alias") or orig
                                 names.append(self.text(alias))
+                                self.alias(self.text(alias), src, self.text(orig), node)
                         elif c.type == "namespace_import":
-                            names.append(self.text(c.named_children[-1]) if c.named_children else "*")
+                            local = self.text(c.named_children[-1]) if c.named_children else "*"
+                            names.append(local)
+                            self.alias(local, src, None, node)
                 self.add_import(src, names, node)
         elif t in FUNCTION_NODES:
             name = self.text(node.child_by_field_name("name"))
@@ -235,6 +249,8 @@ class _Walker:
             self.add_symbol("class", name, node, exported, bases=bases)
             self.scope.append(name)
             pushed = True
+            prev_class_depth = self.class_depth
+            self.class_depth = len(self.scope)
         elif t == "method_definition":
             name = self.text(node.child_by_field_name("name"))
             self.add_symbol("method", name, node, exported=False, params=self.params(node))
@@ -253,12 +269,24 @@ class _Walker:
                     self.walk_children(value, depth, exported=False)
                     self.scope.pop()
                     return
+                if value.type == "new_expression":
+                    ctor = self.text(value.child_by_field_name("constructor"), 120)
+                    self.out["var_types"].append(
+                        {
+                            "scope": self.qual,
+                            "var": name,
+                            "type": ctor,
+                            "line": self.line(node),
+                            "source": "constructor",
+                        }
+                    )
                 if value.type == "call_expression":
                     callee = self.text(value.child_by_field_name("function"), 80)
                     if callee == "require":
                         src = self.string_value(self.first_arg(value))
                         if src:
                             self.add_import(src, [name], node)
+                            self.alias(name, src, None, node)
                     if callee.endswith("model") and "mongoose" in callee:
                         model = self.string_value(self.first_arg(value))
                         if model:
@@ -274,6 +302,32 @@ class _Walker:
                             )
         elif t == "call_expression":
             self.call(node)
+        elif t == "new_expression":
+            ctor_node = node.child_by_field_name("constructor")
+            self.out["calls"].append(
+                {
+                    "caller": self.qual,
+                    "callee": self.text(ctor_node, 120),
+                    "line": self.line(node),
+                    "kind": "new",
+                    "name": self.text(ctor_node, 120).rsplit(".", 1)[-1],
+                    "class_scope": self.class_scope(),
+                }
+            )
+        elif t == "public_field_definition" or t == "field_definition":
+            fname = self.text(node.child_by_field_name("name") or node.child_by_field_name("property"), 80)
+            fval = node.child_by_field_name("value")
+            cls = self.class_scope()
+            if cls and fname and fval is not None and fval.type == "new_expression":
+                self.out["var_types"].append(
+                    {
+                        "scope": cls,
+                        "var": f"this.{fname}",
+                        "type": self.text(fval.child_by_field_name("constructor"), 120),
+                        "line": self.line(node),
+                        "source": "constructor",
+                    }
+                )
         elif t == "member_expression":
             self.env_member(node)
         elif t == "subscript_expression":
@@ -286,6 +340,8 @@ class _Walker:
         self.walk_children(node, depth, exported if t == "export_statement" else False)
         if pushed:
             self.scope.pop()
+        if t in CLASS_NODES and node.is_named:
+            self.class_depth = prev_class_depth
 
     def walk_children(self, node: Node, depth: int, exported: bool) -> None:
         for child in node.children:
@@ -302,11 +358,58 @@ class _Walker:
             if ENV_NAME.match(key):
                 self.out["env_vars"].append({"name": key, "line": self.line(node)})
 
+    def alias(self, local: str, module: str, name: str | None, node: Node) -> None:
+        if local:
+            self.out["aliases"].append(
+                {"local": local, "module": module, "name": name, "level": 0, "line": self.line(node)}
+            )
+
+    def class_scope(self) -> str | None:
+        return ".".join(self.scope[: self.class_depth]) if self.class_depth else None
+
     def call(self, node: Node) -> None:
         fn_node = node.child_by_field_name("function")
         fn = self.text(fn_node, 100)
         line = self.line(node)
-        self.out["calls"].append({"caller": self.qual, "callee": fn, "line": line})
+        record: dict[str, Any] = {
+            "caller": self.qual,
+            "callee": fn,
+            "line": line,
+            "kind": "call",
+            "class_scope": self.class_scope(),
+        }
+        if fn_node is not None and fn_node.type == "member_expression":
+            obj = fn_node.child_by_field_name("object")
+            record["receiver"] = self.text(obj, 100)
+            record["name"] = self.text(fn_node.child_by_field_name("property"), 80)
+            if obj is not None and obj.type in ("call_expression", "await_expression"):
+                record["dynamic"] = "method called on the result of another call"
+            if record["name"] in ("call", "apply", "bind"):
+                record["dynamic"] = f"Function.prototype.{record['name']} indirection"
+        elif fn_node is not None and fn_node.type == "identifier":
+            record["name"] = fn
+        elif fn_node is not None and fn_node.type == "subscript_expression":
+            record["dynamic"] = "call through a computed property lookup"
+        else:
+            record["dynamic"] = "callee is a computed expression"
+        self.out["calls"].append(record)
+        args = node.child_by_field_name("arguments")
+        for a in args.named_children if args is not None else []:
+            if a.type in ("identifier", "member_expression"):
+                cb: dict[str, Any] = {
+                    "caller": self.qual,
+                    "callee": self.text(a, 100),
+                    "line": line,
+                    "kind": "callback",
+                    "via": fn,
+                    "class_scope": self.class_scope(),
+                }
+                if a.type == "member_expression":
+                    cb["receiver"] = self.text(a.child_by_field_name("object"), 100)
+                    cb["name"] = self.text(a.child_by_field_name("property"), 80)
+                else:
+                    cb["name"] = cb["callee"]
+                self.out["calls"].append(cb)
         arg0 = self.first_arg(node)
         last = fn.rsplit(".", 1)[-1]
 
@@ -317,10 +420,10 @@ class _Walker:
 
         if fn_node is not None and fn_node.type == "member_expression":
             obj_node = fn_node.child_by_field_name("object")
-            obj = self.text(obj_node, 60)
+            obj_name = self.text(obj_node, 60)
             method = self.text(fn_node.child_by_field_name("property"), 40)
             # Express / Fastify / Hono style routes: app.get("/path", handler)
-            if obj in SERVER_OBJECTS and method in (*HTTP_METHODS, "all") and arg0 is not None:
+            if obj_name in SERVER_OBJECTS and method in (*HTTP_METHODS, "all") and arg0 is not None:
                 path = self.string_value(arg0)
                 if path and path.startswith("/"):
                     args = node.child_by_field_name("arguments")

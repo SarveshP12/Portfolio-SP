@@ -142,6 +142,12 @@ class _Visitor(ast.NodeVisitor):
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
             self.out["imports"].append({"module": alias.name, "names": [], "line": node.lineno, "level": 0})
+            # `import a.b` binds `a`; `import a.b as c` binds `c` to module a.b.
+            local = alias.asname or alias.name.split(".")[0]
+            target = alias.name if alias.asname else alias.name.split(".")[0]
+            self.out["aliases"].append(
+                {"local": local, "module": target, "name": None, "level": 0, "line": node.lineno}
+            )
             self._import_markers(alias.name, node.lineno)
         self.generic_visit(node)
 
@@ -149,6 +155,16 @@ class _Visitor(ast.NodeVisitor):
         module = node.module or ""
         names = [a.name for a in node.names][:30]
         self.out["imports"].append({"module": module, "names": names, "line": node.lineno, "level": node.level})
+        for alias in node.names[:60]:
+            self.out["aliases"].append(
+                {
+                    "local": alias.asname or alias.name,
+                    "module": module,
+                    "name": alias.name,
+                    "level": node.level,
+                    "line": node.lineno,
+                }
+            )
         if node.level == 0 and module:
             self._import_markers(module, node.lineno)
             for n in names:
@@ -267,6 +283,20 @@ class _Visitor(ast.NodeVisitor):
             self.out["tests"].append({"name": qual, "line": node.lineno})
         for dec in node.decorator_list:
             self._decorator(dec, node.name, node.lineno)
+            # Applying a decorator calls it with the function at definition time.
+            target = dec.func if isinstance(dec, ast.Call) else dec
+            self._call_record(target, getattr(dec, "lineno", node.lineno), kind="decorator", caller=self.qual)
+        for arg in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]:
+            if arg.annotation is not None and arg.arg not in ("self", "cls"):
+                self.out["var_types"].append(
+                    {
+                        "scope": qual,
+                        "var": arg.arg,
+                        "type": _name(arg.annotation)[:120],
+                        "line": node.lineno,
+                        "source": "annotation",
+                    }
+                )
         for default in [*node.args.defaults, *node.args.kw_defaults]:
             if isinstance(default, ast.Call) and _last(_name(default.func)) in ("Depends", "Security"):
                 dep = _name(default.args[0]) if default.args else ""
@@ -331,7 +361,92 @@ class _Visitor(ast.NodeVisitor):
                     self.marker("app_entry", f"{ctor}() application instance", node.lineno)
             if ctor == "Celery":
                 self.marker("background_task", "Celery() application", node.lineno)
+            # Local type inference: `x = Foo(...)` / `self.x = Foo(...)` (resolver checks Foo is a class).
+            ctor_text = _name(node.value.func)
+            for t in node.targets:
+                if isinstance(t, ast.Name):
+                    self.out["var_types"].append(
+                        {
+                            "scope": self.qual,
+                            "var": t.id,
+                            "type": ctor_text,
+                            "line": node.lineno,
+                            "source": "constructor",
+                        }
+                    )
+                elif isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self":
+                    cls = self._class_scope()
+                    if cls:
+                        self.out["var_types"].append(
+                            {
+                                "scope": cls,
+                                "var": f"self.{t.attr}",
+                                "type": ctor_text,
+                                "line": node.lineno,
+                                "source": "constructor",
+                            }
+                        )
         self.generic_visit(node)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if isinstance(node.target, ast.Name):
+            self.out["var_types"].append(
+                {
+                    "scope": self.qual,
+                    "var": node.target.id,
+                    "type": _name(node.annotation)[:120],
+                    "line": node.lineno,
+                    "source": "annotation",
+                }
+            )
+        elif isinstance(node.target, ast.Attribute) and _name(node.target.value) == "self":
+            cls = self._class_scope()
+            if cls:
+                self.out["var_types"].append(
+                    {
+                        "scope": cls,
+                        "var": f"self.{node.target.attr}",
+                        "type": _name(node.annotation)[:120],
+                        "line": node.lineno,
+                        "source": "annotation",
+                    }
+                )
+        self.generic_visit(node)
+
+    def _class_scope(self) -> str | None:
+        """Qualified name of the innermost enclosing class, if any."""
+        names = [n for _, n in self.scope]
+        for i in range(len(self.scope) - 1, -1, -1):
+            if self.scope[i][0] == "class":
+                return ".".join(names[: i + 1])
+        return None
+
+    def _call_record(self, func: ast.AST, line: int, kind: str = "call", caller: str | None = None) -> None:
+        text = _name(func)
+        record: dict[str, Any] = {"caller": caller or self.qual, "callee": text, "line": line, "kind": kind}
+        if isinstance(func, ast.Attribute):
+            record["receiver"] = _name(func.value)
+            record["name"] = func.attr
+            if isinstance(func.value, ast.Call):
+                inner = _name(func.value.func)
+                if inner == "super":
+                    record["receiver"] = "super()"
+                else:
+                    record["dynamic"] = "method called on the result of another call"
+            elif isinstance(func.value, ast.Subscript):
+                record["dynamic"] = "method called on a subscripted value"
+        elif isinstance(func, ast.Name):
+            record["name"] = func.id
+        elif isinstance(func, ast.Call) and _name(func.func) == "getattr":
+            record["dynamic"] = "getattr() dispatch"
+        elif isinstance(func, ast.Subscript):
+            record["dynamic"] = "call through a subscripted lookup (e.g. handler table)"
+        elif isinstance(func, ast.Lambda):
+            record["dynamic"] = "immediately invoked lambda"
+        else:
+            record["dynamic"] = "callee is a computed expression"
+        record["class_scope"] = self._class_scope()
+        self.out["calls"].append(record)
 
     def visit_If(self, node: ast.If) -> None:
         t = node.test
@@ -355,7 +470,23 @@ class _Visitor(ast.NodeVisitor):
         fn = _name(node.func)
         last = _last(fn)
         line = node.lineno
-        self.out["calls"].append({"caller": self.qual, "callee": fn, "line": line})
+        self._call_record(node.func, line)
+        # Functions passed as arguments are likely invoked by the callee (callbacks, handlers, tasks).
+        for arg in [*node.args, *(k.value for k in node.keywords)]:
+            if isinstance(arg, (ast.Name, ast.Attribute)) and not isinstance(getattr(arg, "ctx", None), ast.Store):
+                rec = {
+                    "caller": self.qual,
+                    "callee": _name(arg),
+                    "line": line,
+                    "kind": "callback",
+                    "via": fn,
+                    "class_scope": self._class_scope(),
+                }
+                if isinstance(arg, ast.Attribute):
+                    rec["receiver"], rec["name"] = _name(arg.value), arg.attr
+                else:
+                    rec["name"] = arg.id
+                self.out["calls"].append(rec)
 
         # Environment variables (names only).
         if fn in ("os.getenv", "os.environ.get", "environ.get", "getenv", "env", "config") and node.args:
@@ -507,6 +638,8 @@ def parse_notebook(path: str, source: str) -> dict[str, Any]:
             "external",
             "markers",
             "tests",
+            "aliases",
+            "var_types",
         ):
             for item in part[key]:
                 item["cell"] = index
