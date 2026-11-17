@@ -14,6 +14,17 @@ dependencies = [
   "tree-sitter>=0.23",
   "tree-sitter-javascript>=0.23",
   "tree-sitter-typescript>=0.23",
+  # Grammars for the multi-language analysis (see app/intelligence/parsers/registry.py).
+  "tree-sitter-java>=0.23",
+  "tree-sitter-kotlin>=1.1",
+  "tree-sitter-go>=0.25",
+  "tree-sitter-rust>=0.24",
+  "tree-sitter-c>=0.24",
+  "tree-sitter-cpp>=0.23",
+  "tree-sitter-c-sharp>=0.23",
+  "tree-sitter-php>=0.25",
+  "tree-sitter-ruby>=0.23",
+  "tree-sitter-swift>=0.7",
   "anthropic>=2.9",
 ]
 
@@ -40,9 +51,10 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 ignore = ["S101", "B008"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S105", "S106", "S107", "S108"]
+"tests/**" = ["S105", "S106", "S107", "S108", "S603"]  # S603: tests spawn the worker harness (fixed module)
 # Prompt text is prose; wrapping it would change what the model reads.
 "app/intelligence/documentation_generation_service.py" = ["E501"]
+"app/assistant/service.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.11"

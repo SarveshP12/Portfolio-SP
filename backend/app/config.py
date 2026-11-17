@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
 
     # Scan limits — repository contents are untrusted input.
-    scan_max_tree_entries: int = 25_000
+    scan_max_tree_entries: int = 0  # 0 = no cap
     scan_max_file_bytes: int = 256 * 1024
     scan_max_inspected_files: int = 150
     scan_max_total_bytes: int = 6 * 1024 * 1024
@@ -64,12 +64,36 @@ class Settings(BaseSettings):
     scan_stale_after_minutes: int = 30
     discovery_max_pages: int = 10
 
-    # Code analysis limits (source is fetched by blob SHA, parsed, then discarded).
-    analysis_max_files: int = 800
-    analysis_max_file_bytes: int = 300 * 1024
-    analysis_max_total_bytes: int = 25 * 1024 * 1024
+    # Code analysis limits (source is fetched by blob SHA, parsed in batches, then discarded).
+    # 0 disables a limit. Batching keeps memory bounded regardless of repository size.
+    analysis_max_files: int = 0
+    analysis_max_file_bytes: int = 512 * 1024
+    analysis_max_total_bytes: int = 0
+    analysis_batch_size: int = 200
     analysis_fetch_workers: int = 8
-    analysis_max_graph_symbols: int = 6000
+    analysis_max_graph_symbols: int = 50_000
+    scan_tree_max_requests: int = 2_000  # subtree requests when GitHub truncates a recursive tree
+
+    # Durable jobs (PostgreSQL-backed queue; see app/jobs).
+    jobs_execution: str = "worker"  # worker = separate `python -m app.worker`; inline = run in the API process
+    job_max_attempts: int = 3
+    job_heartbeat_seconds: int = 10
+    job_stale_seconds: int = 120  # a running job without a heartbeat for this long is recovered
+    job_backoff_base_seconds: int = 15
+    job_backoff_max_seconds: int = 900
+    job_timeout_scan_seconds: int = 1_800
+    job_timeout_documentation_seconds: int = 7_200
+    worker_concurrency: int = 2
+    worker_poll_seconds: float = 2.0
+    graph_retention_versions: int = 0  # 0 = keep every graph version
+
+    # Engineering activity ingestion and scheduling (worker scheduler).
+    activity_full_sync_days: int = 365  # history window for a full activity sync
+    activity_max_items: int = 1_000  # per activity type per sync
+    activity_commit_detail_max: int = 300  # commits whose changed files are fetched per sync
+    activity_sync_interval_minutes: int = 60  # scheduled incremental sync (0 disables)
+    activity_full_sync_interval_hours: int = 168  # periodic full sync (weekly)
+    progress_recent_days: int = 60  # commits/PRs this recent count as "current development"
 
     # Documentation generation.
     llm_provider: str = "none"  # none | anthropic
@@ -77,6 +101,13 @@ class Settings(BaseSettings):
     llm_effort: str = "high"  # low | medium | high | xhigh | max
     llm_max_tokens: int = 16000
     anthropic_api_key: str = ""
+    llm_timeout_seconds: float = 120.0  # per request (connect + read)
+    llm_max_retries: int = 4  # retries for rate limits, overload/5xx, timeouts, connection errors
+    llm_backoff_base_seconds: float = 2.0  # exponential: base * 2^(attempt-1), plus jitter
+    llm_backoff_max_seconds: float = 60.0
+    # Project assistant (answers questions from approved documentation, with citations).
+    assistant_max_tokens: int = 4000
+    assistant_max_passages: int = 12
     docs_auto_regenerate: bool = True  # re-generate after a scan finds a new commit (only if docs exist)
     docs_stale_after_minutes: int = 60
 
