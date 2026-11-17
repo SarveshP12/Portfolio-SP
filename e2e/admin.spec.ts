@@ -1,0 +1,86 @@
+import { expect, expectClean, expectNoHorizontalOverflow, shot, state, test } from "./fixtures";
+
+// The signed-out console calls /auth/me and gets 401 by design.
+const EXPECTED_401 = [/401 \(Unauthorized\)/];
+
+test.describe("admin console", () => {
+  test("signed out: only the sign-in prompt, no private data", async ({ page, problems }, info) => {
+    await page.goto("/admin");
+    await expect(page.getByText(/sign in with github/i).first()).toBeVisible();
+    await expect(page.getByText("octo-admin/demo")).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+    await shot(page, "admin-signed-out", info.project.name);
+    expectClean(problems, EXPECTED_401);
+  });
+
+  test("dashboard lists repositories and opens repository detail", async ({ page, problems, signIn }, info) => {
+    await signIn();
+    await page.goto("/admin");
+    const nav = page.getByRole("navigation", { name: "Admin sections" });
+    await expect(nav.getByRole("link", { name: "Repositories" })).toHaveAttribute("aria-current", "page");
+    const repo = page.getByText("octo-admin/demo").first();
+    await expect(repo).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, "admin-dashboard", info.project.name);
+
+    await page.goto(`/admin/repositories/${state().repository_id}`);
+    await expect(page.getByText("Technical documentation").first()).toBeVisible();
+    await expect(page.getByRole("list", { name: "Documentation versions" }).first()).toBeVisible();
+    await expect(page.getByText(/files/i).first()).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, "admin-repository", info.project.name);
+    expectClean(problems);
+  });
+
+  test("documentation approval queue: approve the draft version", async ({ page, problems, signIn }, info) => {
+    test.skip(info.project.name !== "desktop", "state-changing flow runs once");
+    await signIn();
+    await page.goto(`/admin/repositories/${state().repository_id}`);
+    const approve = page.getByRole("button", { name: "Approve", exact: true }).first();
+    await expect(approve).toBeVisible();
+    await approve.click();
+    await expect(page.getByRole("button", { name: "Publish", exact: true }).first()).toBeVisible();
+    await shot(page, "admin-doc-approved", info.project.name);
+    expectClean(problems);
+  });
+
+  test("activity dashboard: heatmap and filters", async ({ page, problems, signIn }, info) => {
+    await signIn();
+    await page.goto("/admin/activity");
+    await expect(page.getByText("Contribution heatmap").first()).toBeVisible();
+    await expect(page.getByText("Recent events").first()).toBeVisible();
+    await expect(page.getByText(/Add item catalogue endpoints/).first()).toBeVisible();
+    const selects = page.locator("select");
+    expect(await selects.count()).toBeGreaterThan(0);
+    await selects.first().selectOption({ index: 1 });
+    await expect(page.getByText("Contribution heatmap").first()).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, "admin-activity", info.project.name);
+    expectClean(problems);
+  });
+
+  test("progress console: review queue and accepting a suggestion", async ({ page, problems, signIn }, info) => {
+    await signIn();
+    await page.goto("/admin/progress");
+    await expect(page.getByText("Telemetry ingestion").first()).toBeVisible();
+    await expect(page.getByText("Item catalogue API").first()).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, "admin-progress", info.project.name);
+    if (info.project.name === "desktop") {
+      const pub = async () =>
+        (await (await page.request.get(`/api/backend/public/projects/${state().case_study_slug}/progress`)).json()) as {
+          features: { title: string }[];
+        };
+      const before = (await pub()).features.length;
+      const accept = page.getByRole("button", { name: /^Accept “/ }).first();
+      await expect(accept).toBeVisible();
+      await accept.click();
+      await expect(page.getByText(/approved|verified/i).first()).toBeVisible();
+      // Approved content becomes public; unapproved content stays private.
+      const after = await pub();
+      expect(after.features.length).toBe(before + 1);
+      expect(after.features.map((f) => f.title)).not.toContain("Internal experiment");
+    }
+    expectClean(problems);
+  });
+});
