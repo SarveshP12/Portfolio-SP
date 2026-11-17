@@ -28,6 +28,12 @@ def get_provider(settings: Settings) -> LLMProvider | None:
         from app.llm.anthropic_provider import AnthropicProvider
 
         return AnthropicProvider(
-            model=settings.llm_model, effort=settings.llm_effort, api_key=settings.anthropic_api_key or None
+            model=settings.llm_model,
+            effort=settings.llm_effort,
+            api_key=settings.anthropic_api_key or None,
+            timeout=settings.llm_timeout_seconds,
+            max_retries=settings.llm_max_retries,
+            backoff_base=settings.llm_backoff_base_seconds,
+            backoff_max=settings.llm_backoff_max_seconds,
         )
     raise ValueError(f"Unknown LLM_PROVIDER '{settings.llm_provider}'. Supported: none, anthropic.")
