@@ -26,6 +26,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.intelligence.diagram_generation_service import build_diagrams
 from app.intelligence.evidence_extraction_service import Fact, FactSheet
 from app.llm.base import LLMError, LLMProvider
 
@@ -96,6 +97,15 @@ SECTIONS: list[tuple[str, str, list[tuple[str, str]]]] = [
             ("evaluation", "Evaluation methodology"),
             ("inference", "Inference pipeline"),
             ("limitations", "Model limitations"),
+        ],
+    ),
+    (
+        "diagrams",
+        "Architecture and database diagrams",
+        [
+            ("architecture", "Architecture diagram"),
+            ("database", "Database diagram"),
+            ("api_flow", "Request flow"),
         ],
     ),
 ]
@@ -799,12 +809,36 @@ def _ai_ml(sheet: FactSheet) -> list[Claim]:
     return out
 
 
+def _diagrams(sheet: FactSheet) -> list[Claim]:
+    """Deterministic Mermaid diagrams; each cites the facts it was drawn from."""
+    out: list[Claim] = []
+    for d in build_diagrams(sheet):
+        if d["mermaid"] and d["facts"]:
+            out.append(
+                _c(
+                    d["subsection"],
+                    d["title"],
+                    "verified",
+                    "high",
+                    d["facts"][:12],
+                    kind="diagram",
+                    mermaid=d["mermaid"],
+                    format="mermaid",
+                    facts_used=len(d["facts"]),
+                )
+            )
+        else:
+            out.append(_missing(d["subsection"], f"Not enough evidence to draw: {d['title'].lower()}."))
+    return out
+
+
 BUILDERS = {
     "overview": _overview,
     "architecture": _architecture,
     "codebase": _codebase,
     "engineering": _engineering,
     "ai_ml": _ai_ml,
+    "diagrams": _diagrams,
 }
 
 
@@ -968,6 +1002,7 @@ def _relevant_facts(claims: list[Claim], sheet: FactSheet, key: str) -> list[Fac
             "metadata",
         ),
         "codebase": ("directory", "important_module", "module_dependency", "symbol"),
+        "diagrams": ("module_dependency", "external_service", "entity", "endpoint", "data_access"),
         "ai_ml": (
             "ml_framework",
             "ml_model",
@@ -1113,6 +1148,18 @@ def render_markdown(
             lines += [f"### {sub_title}", ""]
             for c in by_sub[sub_key]:
                 refs = ", ".join(evidence_ref(e, repo_full_name) for e in c["evidence"][:4])
+                if c.get("kind") == "diagram" and (c.get("data") or {}).get("mermaid"):
+                    lines += [
+                        f"**{c['text']}** — *{BADGE[c['classification']]}*",
+                        "",
+                        "```mermaid",
+                        c["data"]["mermaid"],
+                        "```",
+                        "",
+                        f"Drawn from: {refs}",
+                        "",
+                    ]
+                    continue
                 lines.append(
                     f"- {c['text']} — *{BADGE[c['classification']]}, {c['confidence']} confidence*"
                     + (f" — {refs}" if refs else "")
