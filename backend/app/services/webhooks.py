@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.activity.ingestion import ingest_push_payload
+from app.config import Settings
+from app.jobs.handlers import enqueue_activity_job, enqueue_scan_job
+from app.jobs.queue import JobAlreadyActive
 from app.models import GitHubIntegration, GitHubRepository
-from app.services.repositories import ScanAlreadyActive, apply_remote, enqueue_scan
+from app.services.repositories import ScanAlreadyActive, apply_remote
 
 
 def _repos_by_github_id(db: Session, repo_id: Any) -> list[GitHubRepository]:
@@ -18,8 +23,8 @@ def _repos_by_github_id(db: Session, repo_id: Any) -> list[GitHubRepository]:
     return list(db.scalars(select(GitHubRepository).where(GitHubRepository.github_repo_id == repo_id)))
 
 
-def handle_event(db: Session, event: str, payload: dict[str, Any]) -> tuple[str, list[int]]:
-    """Returns (outcome, scan_ids_to_run)."""
+def handle_event(db: Session, event: str, payload: dict[str, Any], settings: Settings) -> tuple[str, list[int]]:
+    """Returns (outcome, job_ids_to_dispatch)."""
     action = payload.get("action")
     repo_payload = payload.get("repository") if isinstance(payload.get("repository"), dict) else None
 
@@ -27,21 +32,38 @@ def handle_event(db: Session, event: str, payload: dict[str, Any]) -> tuple[str,
         return "pong", []
 
     if event == "push" and repo_payload:
-        scans: list[int] = []
+        jobs: list[int] = []
+        recorded = 0
         for repo in _repos_by_github_id(db, repo_payload.get("id")):
             integration = repo.integration
+            if not repo.tracking_enabled or repo.connection_status != "connected" or integration.status != "active":
+                continue
+            # Activity is recorded for every branch, straight from the payload.
+            ingest_push_payload(db, repo, payload)
+            recorded += 1
+            if payload.get("ref") != f"refs/heads/{repo.default_branch}":
+                continue
+            try:
+                _, job = enqueue_scan_job(db, settings, repo, "webhook", "github:webhook")
+                jobs.append(job.id)  # the scan re-assesses tracked features when it finishes
+            except (ScanAlreadyActive, JobAlreadyActive):
+                pass
+        if not recorded:
+            return "ignored", []
+        return f"recorded push; queued {len(jobs)} scan(s)", jobs
+
+    if event in ("pull_request", "issues", "release", "workflow_run") and repo_payload:
+        jobs = []
+        for repo in _repos_by_github_id(db, repo_payload.get("id")):
             if (
                 not repo.tracking_enabled
                 or repo.connection_status != "connected"
-                or integration.status != "active"
-                or payload.get("ref") != f"refs/heads/{repo.default_branch}"
+                or repo.integration.status != "active"
             ):
                 continue
-            try:
-                scans.append(enqueue_scan(db, repo, "webhook").id)
-            except ScanAlreadyActive:
-                continue
-        return (f"queued {len(scans)} scan(s)" if scans else "ignored"), scans
+            with contextlib.suppress(JobAlreadyActive):
+                jobs.append(enqueue_activity_job(db, settings, repo.id, created_by=f"github:{event}").id)
+        return (f"{event}: queued {len(jobs)} activity sync(s)" if jobs else "ignored"), jobs
 
     if event == "repository" and repo_payload:
         repos = _repos_by_github_id(db, repo_payload.get("id"))
