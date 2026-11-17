@@ -172,11 +172,64 @@ class GitHubClient:
     def get_branch(self, full_name: str, branch: str) -> dict[str, Any]:
         return self.get_json(f"/repos/{_repo(full_name)}/branches/{quote(branch, safe='')}")
 
-    def get_tree(self, full_name: str, sha: str) -> dict[str, Any]:
-        return self.get_json(f"/repos/{_repo(full_name)}/git/trees/{_sha(sha)}", {"recursive": "1"})
+    def get_tree(self, full_name: str, sha: str, recursive: bool = True) -> dict[str, Any]:
+        params = {"recursive": "1"} if recursive else None
+        return self.get_json(f"/repos/{_repo(full_name)}/git/trees/{_sha(sha)}", params)
 
     def get_blob(self, full_name: str, sha: str) -> bytes:
         data = self.get_json(f"/repos/{_repo(full_name)}/git/blobs/{_sha(sha)}")
         if not isinstance(data, dict) or data.get("encoding") != "base64":
             raise GitHubError(0, "unexpected blob encoding")
         return base64.b64decode(data.get("content", ""))
+
+    # -- activity (read-only) -------------------------------------------------
+    def list_commits(
+        self, full_name: str, branch: str | None, since: str | None, max_items: int
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {}
+        if branch:
+            params["sha"] = branch
+        if since:
+            params["since"] = since
+        return list(self.paginate(f"/repos/{_repo(full_name)}/commits", params, max_items=max_items))
+
+    def get_commit(self, full_name: str, sha: str) -> dict[str, Any]:
+        return self.get_json(f"/repos/{_repo(full_name)}/commits/{_sha(sha)}")
+
+    def list_pulls_updated_since(self, full_name: str, since: str | None, max_items: int) -> list[dict[str, Any]]:
+        """Pull requests sorted by last update (newest first), stopping at `since`."""
+        out = []
+        for pr in self.paginate(
+            f"/repos/{_repo(full_name)}/pulls",
+            {"state": "all", "sort": "updated", "direction": "desc"},
+            max_items=max_items,
+        ):
+            if since and str(pr.get("updated_at") or "") < since:
+                break
+            out.append(pr)
+        return out
+
+    def list_issues_since(self, full_name: str, since: str | None, max_items: int) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"state": "all", "sort": "updated", "direction": "desc"}
+        if since:
+            params["since"] = since
+        # The issues endpoint also returns pull requests; callers filter those out.
+        return [
+            i
+            for i in self.paginate(f"/repos/{_repo(full_name)}/issues", params, max_items=max_items)
+            if "pull_request" not in i
+        ]
+
+    def list_workflow_runs(self, full_name: str, since_date: str | None, max_items: int) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {}
+        if since_date:
+            params["created"] = f">={since_date}"
+        url = f"/repos/{_repo(full_name)}/actions/runs"
+        out: list[dict[str, Any]] = []
+        for page in range(1, 11):
+            data = self.get_json(url, {**params, "per_page": 100, "page": page}) or {}
+            runs = data.get("workflow_runs", []) if isinstance(data, dict) else []
+            out.extend(runs)
+            if len(runs) < 100 or len(out) >= max_items:
+                break
+        return out[:max_items]

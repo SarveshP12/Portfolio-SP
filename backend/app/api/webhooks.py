@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import get_db
+from app.jobs.dispatch import dispatch
 from app.models import GitHubWebhookDelivery
 from app.security.webhooks import verify_signature
-from app.services.sync import run_scan
 from app.services.webhooks import handle_event
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -63,9 +63,9 @@ async def github_webhook(
         db.rollback()
         return {"ok": True, "duplicate": True}
 
-    outcome, scan_ids = handle_event(db, event, payload)
+    outcome, job_ids = handle_event(db, event, payload, settings)
     record.outcome = outcome[:200]
     db.commit()
-    for scan_id in scan_ids:
-        background.add_task(run_scan, scan_id)
+    for job_id in job_ids:
+        dispatch(background, settings, job_id)
     return {"ok": True, "outcome": outcome}

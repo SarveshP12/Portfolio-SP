@@ -17,10 +17,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -116,68 +116,122 @@ def _optional(warnings: list[str], label: str, fn: Callable[[], list[dict[str, A
         return []
 
 
-def run_scan(
+class PermanentJobError(Exception):
+    """A failure retrying cannot fix (missing records, invalid state)."""
+
+
+def _stage(ctx: Any, name: str) -> None:
+    if ctx is not None:
+        ctx.stage(name)
+
+
+def execute_scan(
     scan_id: int,
     *,
     settings: Settings | None = None,
     cipher: TokenCipher | None = None,
     session_factory: Callable[[], Session] | None = None,
-) -> None:
-    """Execute one queued scan. Safe to call from a background task."""
+    ctx: Any = None,
+) -> dict[str, Any]:
+    """Run (or re-run) one scan. Raises on failure: the job runner decides
+    whether to retry. Idempotent: persisted results are replaced as a whole."""
     settings = settings or get_settings()
     factory = session_factory or get_sessionmaker()
     db = factory()
     try:
         scan = db.get(RepositoryScan, scan_id)
-        if scan is None or scan.status != "queued":
-            return
+        if scan is None:
+            raise PermanentJobError("The scan record no longer exists.")
         repo = db.get(GitHubRepository, scan.repository_id)
         if repo is None:
-            return
-        scan.status, scan.started_at = "running", datetime.now(UTC)
+            raise PermanentJobError("The repository no longer exists.")
+        if scan.status == "succeeded":
+            return {"scan_id": scan.id, "repository_id": repo.id, "commit_sha": scan.commit_sha, "already_done": True}
+        scan.status, scan.error, scan.finished_at = "running", None, None
+        scan.started_at = scan.started_at or datetime.now(UTC)
         repo.sync_status = "running"
         db.commit()
-        try:
-            _execute(db, settings, cipher or get_cipher(), scan, repo)
-        except Exception as exc:  # noqa: BLE001 - every failure is recorded on the scan
-            db.rollback()
-            message = _safe_message(exc)
-            log.warning("scan %s failed: %s", scan_id, message)
-            scan = db.get(RepositoryScan, scan_id)
-            repo = db.get(GitHubRepository, scan.repository_id) if scan else None
-            if scan and repo:
-                finished = datetime.now(UTC)
-                scan.status, scan.error, scan.finished_at = "failed", message, finished
-                repo.sync_status, repo.last_sync_error, repo.last_synced_at = "failed", message, finished
-                if isinstance(exc, GitHubError) and exc.is_not_found:
-                    repo.connection_status = "inaccessible"
-                db.commit()
-            return
-        repository_id, head_sha = repo.id, scan.commit_sha
+        _execute(db, settings, cipher or get_cipher(), scan, repo, ctx)
+        return {
+            "scan_id": scan.id,
+            "repository_id": repo.id,
+            "commit_sha": scan.commit_sha,
+            "files_recorded": scan.files_recorded,
+            "files_inspected": scan.files_inspected,
+        }
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
-    # Regenerate documentation affected by the new commit (only when documentation exists).
-    from app.intelligence.pipeline import maybe_regenerate_after_scan
-
-    try:
-        maybe_regenerate_after_scan(repository_id, head_sha, settings, session_factory)
-    except Exception:  # noqa: BLE001 - documentation failures never affect the scan result
-        log.warning("post-scan documentation regeneration failed for repository %s", repository_id)
 
 
-def _safe_message(exc: Exception) -> str:
+def mark_scan_failed(
+    scan_id: int, message: str, *, not_found: bool = False, session_factory: Callable[[], Session] | None = None
+) -> None:
+    """Final failure (after retries): record it on the scan and the repository."""
+    factory = session_factory or get_sessionmaker()
+    with factory() as db:
+        scan = db.get(RepositoryScan, scan_id)
+        repo = db.get(GitHubRepository, scan.repository_id) if scan else None
+        if scan is None or repo is None:
+            return
+        finished = datetime.now(UTC)
+        scan.status, scan.error, scan.finished_at = "failed", message, finished
+        scan.started_at = scan.started_at or finished
+        repo.sync_status, repo.last_sync_error, repo.last_synced_at = "failed", message, finished
+        if not_found:
+            repo.connection_status = "inaccessible"
+        db.commit()
+
+
+def safe_message(exc: Exception) -> str:
     if isinstance(exc, GitHubError):
         return f"GitHub API error {exc.status}: {exc.message}"
-    if isinstance(exc, integrations.IntegrationUnavailable):
+    if isinstance(exc, (integrations.IntegrationUnavailable, PermanentJobError)):
         return str(exc)
     return f"Internal error during scan ({type(exc).__name__})."
 
 
+def _walk_tree(
+    client: GitHubClient, full_name: str, root_sha: str, max_requests: int
+) -> tuple[list[dict[str, Any]], bool]:
+    """Page through a tree GitHub truncated: list each directory, fetching
+    subtrees recursively where GitHub allows. Returns (blobs, complete)."""
+    blobs: list[dict[str, Any]] = []
+    pending: list[tuple[str, str]] = [("", root_sha)]
+    requests = 0
+    while pending:
+        if requests >= max_requests:
+            return blobs, False
+        prefix, sha = pending.pop()
+        recursive = bool(prefix)  # the root is listed flat; subtrees are tried recursively first
+        tree = client.get_tree(full_name, sha, recursive=recursive)
+        requests += 1
+        if recursive and tree.get("truncated"):
+            tree = client.get_tree(full_name, sha, recursive=False)
+            requests += 1
+            recursive = False
+        for entry in tree.get("tree", []):
+            path = f"{prefix}{entry.get('path')}"
+            if entry.get("type") == "blob":
+                blobs.append({**entry, "path": path})
+            elif entry.get("type") == "tree" and not recursive:
+                pending.append((f"{path}/", entry["sha"]))
+    return blobs, True
+
+
 def _execute(
-    db: Session, settings: Settings, cipher: TokenCipher, scan: RepositoryScan, repo: GitHubRepository
+    db: Session,
+    settings: Settings,
+    cipher: TokenCipher,
+    scan: RepositoryScan,
+    repo: GitHubRepository,
+    ctx: Any = None,
 ) -> None:
     integration = repo.integration
     warnings: list[str] = []
+    _stage(ctx, "metadata")
     with integrations.client_for(db, settings, cipher, integration) as client:
         # Metadata — by numeric ID, so renames/transfers are followed.
         remote = client.get_repository_by_id(repo.github_repo_id)
@@ -200,16 +254,27 @@ def _execute(
         head_sha = (head or {}).get("commit", {}).get("sha")
         if not head_sha:
             head_sha = client.get_branch(full_name, branch)["commit"]["sha"]
+        _stage(ctx, "tree")
         tree = client.get_tree(full_name, head_sha)
 
         limits: set[str] = set()
-        blobs = [e for e in tree.get("tree", []) if e.get("type") == "blob" and isinstance(e.get("path"), str)]
+        truncated = bool(tree.get("truncated"))
+        if truncated:
+            # Large repository: page through subtrees instead of accepting a partial listing.
+            raw_blobs, complete = _walk_tree(client, full_name, head_sha, settings.scan_tree_max_requests)
+            truncated = not complete
+            if truncated:
+                limits.add("tree_requests")
+                warnings.append("Tree listing stopped at SCAN_TREE_MAX_REQUESTS; file listing is partial.")
+        else:
+            raw_blobs = [e for e in tree.get("tree", []) if e.get("type") == "blob"]
+        blobs = [e for e in raw_blobs if isinstance(e.get("path"), str)]
         total_entries = len(blobs)
-        if total_entries > settings.scan_max_tree_entries:
+        if settings.scan_max_tree_entries and total_entries > settings.scan_max_tree_entries:
             limits.add("max_tree_entries")
             blobs = blobs[: settings.scan_max_tree_entries]
-        if tree.get("truncated"):
-            warnings.append("GitHub truncated the recursive tree (very large repository); file listing is partial.")
+        if ctx is not None:
+            ctx.progress(0, total_entries)
 
         files: list[TreeFile] = []
         for entry in blobs:
@@ -223,6 +288,7 @@ def _execute(
                 limits.add("max_file_bytes")
             files.append(TreeFile(meta, size, entry.get("sha")))
 
+        _stage(ctx, "inspect")
         budget = _Budget(settings)
         contents: dict[str, str] = {}
         inspected: set[str] = set()
@@ -239,6 +305,7 @@ def _execute(
 
     analysis = analyse(files, contents, languages, head_sha)
     warnings.extend(analysis.warnings)
+    _stage(ctx, "persist")
 
     # ---- persist -----------------------------------------------------------
     db.execute(delete(RepositoryFile).where(RepositoryFile.repository_id == repo.id))
@@ -335,7 +402,7 @@ def _execute(
     scan.files_inspected = len(inspected)
     scan.files_excluded = excluded_count
     scan.bytes_fetched = budget.fetched_bytes
-    scan.tree_truncated = bool(tree.get("truncated"))
+    scan.tree_truncated = truncated
     scan.limits_hit = sorted(limits)
     scan.warnings = warnings[:100]
     scan.profile = analysis.profile
@@ -346,38 +413,5 @@ def _execute(
     repo.last_synced_at = finished
     repo.last_successful_sync_at = finished
     db.commit()
-
-
-def fail_stale_scans(session_factory: Callable[[], Session] | None = None, settings: Settings | None = None) -> int:
-    """Background tasks run in-process; a restart can orphan a running scan.
-    Mark scans that have been active too long as failed so new ones can start."""
-    settings = settings or get_settings()
-    factory = session_factory or get_sessionmaker()
-    cutoff = datetime.now(UTC) - timedelta(minutes=settings.scan_stale_after_minutes)
-    db = factory()
-    try:
-        stale = list(
-            db.scalars(
-                select(RepositoryScan).where(
-                    RepositoryScan.status.in_(("queued", "running")), RepositoryScan.created_at < cutoff
-                )
-            )
-        )
-        now = datetime.now(UTC)
-        for scan in stale:
-            scan.status, scan.error, scan.finished_at = (
-                "failed",
-                "Scan interrupted (server restarted or timed out).",
-                now,
-            )
-            if scan.started_at is None:
-                scan.started_at = now
-            db.execute(
-                update(GitHubRepository)
-                .where(GitHubRepository.id == scan.repository_id)
-                .values(sync_status="failed", last_sync_error="Scan interrupted (server restarted or timed out).")
-            )
-        db.commit()
-        return len(stale)
-    finally:
-        db.close()
+    if ctx is not None:
+        ctx.progress(len(files), total_entries)

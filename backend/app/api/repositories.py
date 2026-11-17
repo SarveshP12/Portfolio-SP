@@ -14,6 +14,9 @@ from app.api.serializers import repository_out, scan_out
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.github.client import GitHubError
+from app.jobs.dispatch import dispatch
+from app.jobs.handlers import enqueue_scan_job
+from app.jobs.queue import JobAlreadyActive
 from app.models import (
     GitHubIntegration,
     GitHubRepository,
@@ -26,8 +29,7 @@ from app.models import (
 from app.security.auth import Principal, current_principal, require_admin
 from app.security.crypto import TokenCipherError, get_cipher
 from app.services import integrations
-from app.services.repositories import ScanAlreadyActive, enqueue_scan, import_repositories, list_available
-from app.services.sync import run_scan
+from app.services.repositories import ScanAlreadyActive, import_repositories, list_available
 
 router = APIRouter(tags=["repositories"])
 
@@ -101,13 +103,15 @@ def import_selected(
             imported, failures = import_repositories(db, client, integration, body.github_repo_ids)
     except (GitHubError, integrations.IntegrationUnavailable, TokenCipherError) as exc:
         raise _github_call(db, integration, exc) from exc
+    job_ids: dict[int, int] = {}
     for repo in imported:
         try:
-            scan = enqueue_scan(db, repo, "import")
-            background.add_task(run_scan, scan.id)
-        except ScanAlreadyActive:
+            _, job = enqueue_scan_job(db, settings, repo, "import", principal.github_login)
+            job_ids[repo.id] = job.id
+            dispatch(background, settings, job.id)
+        except (ScanAlreadyActive, JobAlreadyActive):
             pass
-    return {"imported": [repository_out(r) for r in imported], "failed": failures}
+    return {"imported": [{**repository_out(r), "job_id": job_ids.get(r.id)} for r in imported], "failed": failures}
 
 
 @router.get("/repositories")
@@ -194,18 +198,19 @@ def remove_repository(repository_id: int, _: Principal = Depends(require_admin),
 def trigger_sync(
     repository_id: int,
     background: BackgroundTasks,
-    _: Principal = Depends(require_admin),
+    principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     repo = _repo_or_404(db, repository_id)
     if repo.integration.status == "disconnected":
         raise HTTPException(status.HTTP_409_CONFLICT, "GitHub is disconnected; reconnect to sync.")
     try:
-        scan = enqueue_scan(db, repo, "manual")
-    except ScanAlreadyActive as exc:
+        scan, job = enqueue_scan_job(db, settings, repo, "manual", principal.github_login)
+    except (ScanAlreadyActive, JobAlreadyActive) as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, "A scan is already queued or running.") from exc
-    background.add_task(run_scan, scan.id)
-    return {"scan": scan_out(scan)}
+    dispatch(background, settings, job.id)
+    return {"scan": scan_out(scan), "job_id": job.id}
 
 
 @router.get("/repositories/{repository_id}/scans")
