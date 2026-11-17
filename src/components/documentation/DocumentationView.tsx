@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { MermaidDiagram } from "@/components/case-study/MermaidDiagram";
 import { cn } from "@/lib/utils";
 import { SUBSECTIONS, type Classification, type DocClaim, type DocEvidence, type DocSection } from "@/types/documentation";
 
@@ -86,7 +87,23 @@ function Rich({ text }: { text: string }) {
   );
 }
 
+function DiagramClaim({ c, repo }: { c: DocClaim; repo: string }) {
+  return (
+    <li className="space-y-2 rounded-lg bg-background/30 px-3 py-3" data-diagram={c.subsection_key}>
+      <div className="flex items-start gap-2">
+        <ClassBadge c={c} />
+        <p className="min-w-0 flex-1 text-sm leading-relaxed text-foreground/90">
+          <Rich text={c.text} />
+        </p>
+      </div>
+      <MermaidDiagram code={String(c.data.mermaid)} label={c.text} />
+      <Evidence c={c} repo={repo} />
+    </li>
+  );
+}
+
 function Statement({ c, repo, showOrigin }: { c: DocClaim; repo: string; showOrigin: boolean }) {
+  if (c.kind === "diagram" && typeof c.data.mermaid === "string" && c.data.mermaid) return <DiagramClaim c={c} repo={repo} />;
   return (
     <li className={cn("rounded-lg px-3 py-2", c.classification === "missing" ? "border border-dashed border-border" : "bg-background/30")}>
       <div className="flex items-start gap-2">

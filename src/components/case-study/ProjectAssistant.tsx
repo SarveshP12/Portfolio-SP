@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, Bot, Loader2, Send, Sparkles } from "lucide-react";
+import { ArrowDown, Bot, ExternalLink, Loader2, Send, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { askProjectAssistant, type AssistantReply, type AssistantSection } from "@/lib/project-assistant";
@@ -8,15 +8,26 @@ import { cn } from "@/lib/utils";
 
 type Message = { id: number; role: "user"; text: string } | { id: number; role: "assistant"; reply: AssistantReply };
 
+const MODE_LABEL: Record<AssistantReply["mode"], string> = {
+  llm: "Answer · from approved documentation",
+  extractive: "Excerpts · from approved documentation",
+  none: "Not covered",
+  unavailable: "No approved documentation",
+  error: "Unavailable",
+};
+
 /**
- * Visual foundation for a project-specific assistant. Uses the documented
- * mock handler — every reply is labelled "Mock" and never answers the question.
+ * Project-specific assistant. Answers come from the backend, which uses only
+ * this project's approved, published documentation; every sentence cites the
+ * source passages (file, lines, commit). See src/lib/project-assistant.ts.
  */
 export function ProjectAssistant({
+  slug,
   projectTitle,
   suggestions,
   sections,
 }: {
+  slug: string;
   projectTitle: string;
   suggestions: string[];
   sections: AssistantSection[];
@@ -37,7 +48,7 @@ export function ProjectAssistant({
     setMessages((m) => [...m, { id: nextId.current++, role: "user", text: question }]);
     setInput("");
     setLoading(true);
-    const reply = await askProjectAssistant(question, projectTitle, sections);
+    const reply = await askProjectAssistant(slug, question, sections);
     setMessages((m) => [...m, { id: nextId.current++, role: "assistant", reply }]);
     setLoading(false);
   };
@@ -49,9 +60,9 @@ export function ProjectAssistant({
           <Sparkles aria-hidden className="size-4 text-accent-secondary" />
           Ask me anything about this project
         </p>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-status-pending/50 px-2 py-0.5 font-mono text-[0.5625rem] uppercase tracking-[0.12em] text-status-pending">
-          <span aria-hidden className="size-1.5 rounded-full bg-status-pending" />
-          Preview · mock replies
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 font-mono text-[0.5625rem] uppercase tracking-[0.12em] text-foreground-secondary">
+          <span aria-hidden className="size-1.5 rounded-full bg-accent-secondary" />
+          Cited answers
         </span>
       </div>
 
@@ -63,7 +74,7 @@ export function ProjectAssistant({
             </span>
             <p className="mt-3 text-sm text-foreground">No questions yet.</p>
             <p className="mt-1 max-w-xs text-xs text-foreground-secondary">
-              The assistant isn’t connected to a model yet — replies are placeholders that point you to the right section.
+              Answers come only from this project’s approved documentation, with a citation to the source file for every sentence.
             </p>
           </div>
         ) : (
@@ -78,9 +89,52 @@ export function ProjectAssistant({
                 {m.role === "user" ? (
                   <p className="max-w-[80%] rounded-2xl rounded-br-md bg-accent/20 px-3.5 py-2 text-sm text-foreground">{m.text}</p>
                 ) : (
-                  <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-border bg-background/60 px-3.5 py-2.5">
-                    <p className="mb-1 font-mono text-[0.5625rem] uppercase tracking-[0.12em] text-status-pending">Mock response</p>
-                    <p className="text-sm leading-relaxed text-foreground/85">{m.reply.text}</p>
+                  <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-border bg-background/60 px-3.5 py-2.5" data-testid="assistant-reply" data-mode={m.reply.mode}>
+                    <p
+                      className={cn(
+                        "mb-1 font-mono text-[0.5625rem] uppercase tracking-[0.12em]",
+                        m.reply.sentences.length ? "text-accent-secondary" : "text-status-pending",
+                      )}
+                    >
+                      {MODE_LABEL[m.reply.mode]}
+                    </p>
+                    {m.reply.sentences.length > 0 ? (
+                      <p className="text-sm leading-relaxed text-foreground/85">
+                        {m.reply.sentences.map((s, i) => (
+                          <span key={i}>
+                            {s.text}{" "}
+                            {s.citations.map((id) => (
+                              <sup key={id} className="font-mono text-[0.625rem] text-accent-secondary">
+                                [{id}]
+                              </sup>
+                            ))}{" "}
+                          </span>
+                        ))}
+                      </p>
+                    ) : (
+                      <p className="text-sm leading-relaxed text-foreground/85">{m.reply.message}</p>
+                    )}
+                    {m.reply.sentences.length > 0 && m.reply.citations.length > 0 && (
+                      <ol className="mt-2.5 space-y-1 border-t border-border pt-2" aria-label="Sources">
+                        {m.reply.citations.map((c) => {
+                          const loc = c.path ? `${c.path}${c.start_line ? `:${c.start_line}${c.end_line && c.end_line !== c.start_line ? `-${c.end_line}` : ""}` : ""}` : c.section;
+                          return (
+                            <li key={c.id} className="flex items-start gap-1.5 text-xs text-foreground-secondary">
+                              <span className="font-mono text-accent-secondary">[{c.id}]</span>
+                              {c.url ? (
+                                <a href={c.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1 break-all hover:text-foreground hover:underline">
+                                  {loc}
+                                  {c.commit_sha && <span className="font-mono text-foreground/40">@{c.commit_sha.slice(0, 7)}</span>}
+                                  <ExternalLink aria-hidden className="size-3 shrink-0" />
+                                </a>
+                              ) : (
+                                <span className="min-w-0 break-all">{loc}</span>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
                     {m.reply.related && (
                       <a href={`#${m.reply.related.id}`} className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-secondary hover:underline">
                         Go to {m.reply.related.label} <ArrowDown aria-hidden className="size-3" />
