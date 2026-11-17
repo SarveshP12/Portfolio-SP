@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { ProjectAssistant } from "@/components/case-study/ProjectAssistant";
 import { PublishedDocumentation } from "@/components/documentation/PublishedDocumentation";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { GitHubIcon } from "@/components/ui/BrandIcons";
@@ -49,6 +50,18 @@ export default async function RepositoryDocumentationPage({ params }: { params: 
       <section aria-label="Documentation" className="py-14 sm:py-20">
         <Container className="max-w-5xl">
           <PublishedDocumentation doc={doc} headingLevel="h2" />
+          <div id="assistant" className="mt-16 scroll-mt-24">
+            <h2 className="font-display text-2xl font-medium text-foreground">Ask about this project</h2>
+            <p className="mt-2 mb-6 max-w-2xl text-sm text-foreground-secondary">
+              Answers come only from the approved documentation above, with a citation to the source file for every sentence.
+            </p>
+            <ProjectAssistant
+              slug={`github-${doc.repository.id}`}
+              projectTitle={doc.repository.name}
+              suggestions={["Which API endpoints does it expose?", "How is the data modelled?", "How is it tested?"]}
+              sections={[]}
+            />
+          </div>
         </Container>
       </section>
     </>

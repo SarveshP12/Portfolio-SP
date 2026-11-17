@@ -16,6 +16,8 @@ const FORWARD_REQUEST_HEADERS = [
   "cookie",
   "origin",
   "x-sos-csrf",
+  // Client address as set by the hosting platform (per-visitor rate limits, e.g. the project assistant)
+  "x-forwarded-for",
   // GitHub webhooks (signature is verified by the backend against the raw body)
   "x-github-event",
   "x-github-delivery",

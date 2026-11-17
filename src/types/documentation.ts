@@ -112,4 +112,9 @@ export const SUBSECTIONS: Record<string, [string, string][]> = {
     ["inference", "Inference pipeline"],
     ["limitations", "Model limitations"],
   ],
+  diagrams: [
+    ["architecture", "Architecture: module dependencies and external services"],
+    ["database", "Database: data model"],
+    ["api_flow", "Request flow: endpoints → handlers → data"],
+  ],
 };
