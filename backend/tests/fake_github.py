@@ -128,6 +128,9 @@ FILES: dict[str, str | bytes] = {
     "backend/pyproject.toml": PYPROJECT,
     "backend/app/main.py": MAIN_PY,
     "backend/tests/test_main.py": "def test_ok():\n    assert True\n",
+    "backend/tests/test_items.py": (
+        "from app.models import Item\n\n\ndef test_item_table():\n    assert Item.__tablename__\n"
+    ),
     "src/app/layout.tsx": "export default function L() { return null }\n",
     "src/app/page.tsx": "export default function P() { return null }\n",
     "src/app/api/health/route.ts": ROUTE_TS,
@@ -161,6 +164,79 @@ class FakeGitHub:
         self.issue_expiring_tokens = False
         self.fail_repo_lookup = False
         self.public_repo = False
+        now = "2026-11-10T10:00:00Z"
+        # Activity fixtures (commits, PRs, issues, CI) for the activity/progress engine.
+        self.commits: list[dict[str, Any]] = [
+            {
+                "sha": "c" * 40,
+                "message": "Add item catalogue endpoints\n\nDetails",
+                "date": "2026-11-09T09:00:00Z",
+                "login": "octo-admin",
+                "files": ["backend/app/main.py", "backend/app/models.py"],
+            },
+            {
+                "sha": "d" * 40,
+                "message": "WIP payments integration groundwork",
+                "date": "2026-11-10T09:00:00Z",
+                "login": "octo-admin",
+                "files": ["README.md"],
+            },
+        ]
+        self.pulls: list[dict[str, Any]] = [
+            {
+                "number": 7,
+                "title": "Item catalogue API",
+                "state": "closed",
+                "created_at": "2026-11-08T08:00:00Z",
+                "updated_at": now,
+                "merged_at": "2026-11-09T12:00:00Z",
+                "user": {"login": "octo-admin"},
+                "head": {"ref": "feat/items", "sha": "c" * 40},
+                "base": {"ref": "main"},
+                "merge_commit_sha": "c" * 40,
+                "html_url": "https://github.com/octo-admin/demo/pull/7",
+                "draft": False,
+            },
+        ]
+        self.issues: list[dict[str, Any]] = [
+            {
+                "number": 9,
+                "title": "Report export is blocked on vendor API access",
+                "state": "open",
+                "created_at": "2026-11-05T08:00:00Z",
+                "updated_at": now,
+                "user": {"login": "octo-admin"},
+                "labels": [{"name": "blocked"}],
+                "html_url": "https://github.com/octo-admin/demo/issues/9",
+            },
+            {
+                "number": 10,
+                "title": "Private roadmap note",
+                "state": "open",
+                "created_at": "2026-11-06T08:00:00Z",
+                "updated_at": now,
+                "user": {"login": "octo-admin"},
+                "labels": [],
+                "html_url": "https://github.com/octo-admin/demo/issues/10",
+            },
+        ]
+        self.runs: list[dict[str, Any]] = [
+            {
+                "id": 501,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "c" * 40,
+                "event": "push",
+                "status": "completed",
+                "conclusion": "success",
+                "created_at": "2026-11-09T09:05:00Z",
+                "updated_at": "2026-11-09T09:09:00Z",
+                "actor": {"login": "octo-admin"},
+                "html_url": "https://github.com/octo-admin/demo/actions/runs/501",
+                "run_attempt": 1,
+                "workflow_id": 1,
+            },
+        ]
         self.files = {k: (v.encode() if isinstance(v, str) else v) for k, v in FILES.items()}
         self.by_sha = {_sha(v): (k, v) for k, v in self.files.items()}
         self.head_sha = HEAD_SHA
@@ -168,6 +244,18 @@ class FakeGitHub:
     def set_file(self, path: str, content: str) -> None:
         """Simulate a new commit that adds or changes one file."""
         self.files[path] = content.encode()
+        self.by_sha = {_sha(v): (k, v) for k, v in self.files.items()}
+        self.head_sha = hashlib.sha1(repr(sorted(self.by_sha)).encode()).hexdigest()  # noqa: S324
+
+    def remove_file(self, path: str) -> None:
+        """Simulate a commit deleting one file."""
+        self.files.pop(path)
+        self.set_files({})
+
+    def set_files(self, files: dict[str, str]) -> None:
+        """Bulk variant of set_file (one new commit adding/changing many files)."""
+        for path, content in files.items():
+            self.files[path] = content.encode()
         self.by_sha = {_sha(v): (k, v) for k, v in self.files.items()}
         self.head_sha = hashlib.sha1(repr(sorted(self.by_sha)).encode()).hexdigest()  # noqa: S324
 
@@ -240,6 +328,45 @@ class FakeGitHub:
             return httpx.Response(404, json={"message": "Not Found"})
 
         base = "/repos/octo-admin/demo"
+        if path == f"{base}/commits":
+            since = request.url.params.get("since") or ""
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "sha": c["sha"],
+                        "html_url": f"https://github.com/octo-admin/demo/commit/{c['sha']}",
+                        "author": {"login": c["login"]},
+                        "parents": [{}],
+                        "commit": {
+                            "message": c["message"],
+                            "author": {"date": c["date"]},
+                            "committer": {"date": c["date"]},
+                        },
+                    }
+                    for c in self.commits
+                    if c["date"] >= since
+                ],
+            )
+        if path.startswith(f"{base}/commits/"):
+            sha = path.rsplit("/", 1)[1]
+            c = next((c for c in self.commits if c["sha"] == sha), None)
+            if c is None:
+                return httpx.Response(404, json={"message": "No commit found"})
+            return httpx.Response(
+                200,
+                json={
+                    "sha": sha,
+                    "files": [{"filename": f} for f in c["files"]],
+                    "stats": {"additions": 10, "deletions": 2},
+                },
+            )
+        if path == f"{base}/pulls":
+            return httpx.Response(200, json=self.pulls)
+        if path == f"{base}/issues":
+            return httpx.Response(200, json=self.issues)
+        if path == f"{base}/actions/runs":
+            return httpx.Response(200, json={"total_count": len(self.runs), "workflow_runs": self.runs})
         if path == f"{base}/languages":
             return httpx.Response(200, json={"TypeScript": 6000, "Python": 3000, "Dockerfile": 100})
         if path == f"{base}/branches":
