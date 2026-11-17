@@ -1,0 +1,88 @@
+# Render blueprint for the SARVESH.OS backend (the Next.js site is deployed separately on Vercel).
+#
+#   sarvesh-os-api     FastAPI web service, reached only through the site's /api/backend proxy
+#   sarvesh-os-worker  background worker: scans, documentation, activity syncs, progress
+#
+# Secrets are `sync: false`: Render asks for them when the blueprint is first applied.
+# Use the same values for both services. The database is your Supabase Postgres.
+services:
+  - type: web
+    name: sarvesh-os-api
+    runtime: python
+    rootDir: backend
+    plan: starter
+    buildCommand: pip install .
+    # Migrations are idempotent (already-applied files are skipped).
+    preDeployCommand: python -m app.migrate
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: ENVIRONMENT
+        value: production
+      - key: JOBS_EXECUTION
+        value: worker
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: LOG_FORMAT
+        value: json
+      - key: APP_URL # your Vercel site, e.g. https://sarvesh-os.vercel.app (no trailing slash)
+        sync: false
+      - key: DATABASE_URL # Supabase connection string (pooler, sslmode=require)
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY # must match the key the existing tokens were encrypted with
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+      - key: ADMIN_GITHUB_USER_IDS
+        sync: false
+      - key: VIEWER_GITHUB_USER_IDS
+        sync: false
+      - key: LLM_PROVIDER # "none" or "anthropic"
+        value: none
+      - key: ANTHROPIC_API_KEY # only needed when LLM_PROVIDER=anthropic
+        sync: false
+
+  - type: worker
+    name: sarvesh-os-worker
+    runtime: python
+    rootDir: backend
+    plan: starter
+    buildCommand: pip install .
+    startCommand: python -m app.worker
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: ENVIRONMENT
+        value: production
+      - key: JOBS_EXECUTION
+        value: worker
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: LOG_FORMAT
+        value: json
+      - key: APP_URL # your Vercel site, e.g. https://sarvesh-os.vercel.app (no trailing slash)
+        sync: false
+      - key: DATABASE_URL # Supabase connection string (pooler, sslmode=require)
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY # must match the key the existing tokens were encrypted with
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+      - key: ADMIN_GITHUB_USER_IDS
+        sync: false
+      - key: VIEWER_GITHUB_USER_IDS
+        sync: false
+      - key: LLM_PROVIDER # "none" or "anthropic"
+        value: none
+      - key: ANTHROPIC_API_KEY # only needed when LLM_PROVIDER=anthropic
+        sync: false
