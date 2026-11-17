@@ -27,6 +27,8 @@ import { BasisBadge, Chip, CsSection, SubHeading } from "@/components/case-study
 import { PublishedDocumentation } from "@/components/documentation/PublishedDocumentation";
 import { getPublishedDocumentation } from "@/lib/github-repositories";
 import { getRepositoryForProject } from "@/lib/portfolio-projects";
+import { getPublicProgress } from "@/lib/project-progress";
+import { VerifiedProgress } from "@/components/case-study/VerifiedProgress";
 
 type Params = Promise<{ slug: string }>;
 
@@ -200,7 +202,18 @@ export default async function ProjectPage({ params }: { params: Params }) {
   const repository = fixture ? null : await getRepositoryForProject(project);
   const docs = repository?.has_documentation ? await getPublishedDocumentation(repository.id) : null;
 
+  // Verified progress: only admin-approved, public features (never raw suggestions or internal notes).
+  const verified = fixture ? null : await getPublicProgress(slug);
+
   const all = buildSections(caseStudy, project);
+  if (verified && verified.features.length + verified.milestones.length > 0) {
+    const section = all.find((s) => s.id === "progress");
+    if (section) {
+      section.intro =
+        "Statuses are suggested from repository evidence — code, tests, CI and activity — and shown only after the author has reviewed them.";
+      section.body = <VerifiedProgress progress={verified} />;
+    }
+  }
   if (docs) {
     all.push({
       id: "technical-documentation",
@@ -326,8 +339,8 @@ export default async function ProjectPage({ params }: { params: Params }) {
               </CsSection>
             ))}
 
-            <CsSection id="assistant" index={shown.length + 1} title="Ask the project" intro="A future assistant that will answer from this project's documentation.">
-              <ProjectAssistant projectTitle={project.title} suggestions={suggestions} sections={assistantSections} />
+            <CsSection id="assistant" index={shown.length + 1} title="Ask the project" intro="Answers come only from this project's approved documentation, with citations to the source.">
+              <ProjectAssistant slug={project.slug} projectTitle={project.title} suggestions={suggestions} sections={assistantSections} />
             </CsSection>
 
             {(missing.length > 0 || caseStudy?.links?.length) && (

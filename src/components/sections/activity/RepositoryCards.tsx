@@ -5,6 +5,12 @@ import { cn } from "@/lib/utils";
 
 const dateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
+/** Accepts YYYY-MM-DD or a full ISO timestamp; never throws on bad input. */
+function formatDay(value: string): string {
+  const d = new Date(value.length === 10 ? `${value}T00:00:00Z` : value);
+  return Number.isNaN(d.getTime()) ? value : dateFmt.format(d);
+}
+
 /** Selected repositories. With a URL the whole card links out (new tab). */
 export function RepositoryCards({ repositories, sample }: { repositories: RepositorySummary[]; sample: boolean }) {
   return (
@@ -50,7 +56,7 @@ export function RepositoryCards({ repositories, sample }: { repositories: Reposi
                 <span className="whitespace-nowrap">
                   {r.updatedAt ? (
                     <>
-                      Updated <time dateTime={r.updatedAt}>{dateFmt.format(new Date(`${r.updatedAt}T00:00:00Z`))}</time>
+                      Updated <time dateTime={r.updatedAt}>{formatDay(r.updatedAt)}</time>
                     </>
                   ) : (
                     "Update date —"

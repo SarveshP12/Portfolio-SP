@@ -8,6 +8,7 @@ import { ActivityTimeline } from "./activity/ActivityTimeline";
 import { ContributionHeatmap } from "./activity/ContributionHeatmap";
 import { EngineeringStats } from "./activity/EngineeringStats";
 import { RepositoryCards } from "./activity/RepositoryCards";
+import { getLiveActivity } from "@/lib/engineering-activity";
 
 const panel = "rounded-2xl border border-border bg-surface/50 p-5 lg:p-[clamp(0.875rem,2.2vh,1.5rem)]";
 const panelLabel = "font-mono text-eyebrow uppercase text-foreground-secondary";
@@ -15,13 +16,16 @@ const panelLabel = "font-mono text-eyebrow uppercase text-foreground-secondary";
 /**
  * Engineering Activity. On desktop the whole section fits one screen:
  * header, stat strip, then heatmap + repositories beside the timeline.
- * Data comes from `data/activity.ts`; while `source` is "sample" every
- * part is labelled illustrative.
+ * Real data comes from the backend (public repositories selected in /admin
+ * only). Without it the section falls back to `data/activity.ts`, whose
+ * `source: "sample"` makes every part labelled illustrative.
  */
-export function ActivitySection() {
+export async function ActivitySection() {
   const { eyebrow, heading, supportingText } = activitySection;
-  const { source, calendar, stats, events, repositories } = engineeringActivity;
+  const live = await getLiveActivity();
+  const { source, calendar, stats, events, repositories } = live ?? engineeringActivity;
   const sample = source === "sample";
+  const updated = live?.generatedAt ? new Date(live.generatedAt) : null;
   const githubUrl = profile.socials.find((s) => s.id === "github")?.href ?? null;
 
   return (
@@ -61,6 +65,22 @@ export function ActivitySection() {
                   See real activity on GitHub <ArrowUpRight aria-hidden className="size-3" />
                 </a>
               )}
+            </p>
+          </StaggerItem>
+        )}
+        {!sample && (
+          <StaggerItem className="mt-5 lg:mt-0 lg:max-w-[17rem]">
+            <p className="rounded-xl border border-border bg-surface/50 px-3.5 py-2.5 text-xs leading-relaxed text-foreground/80">
+              <span className="flex items-center gap-2 font-mono text-[0.625rem] uppercase tracking-[0.14em] text-status-active">
+                <span aria-hidden className="size-1.5 rounded-full bg-status-active" />
+                Live from GitHub
+              </span>
+              <span className="mt-1 block">
+                Public repositories shown on this portfolio only.
+                {updated && !Number.isNaN(updated.getTime()) && (
+                  <> Updated {updated.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}.</>
+                )}
+              </span>
             </p>
           </StaggerItem>
         )}

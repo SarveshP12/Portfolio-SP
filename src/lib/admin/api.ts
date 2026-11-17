@@ -12,6 +12,29 @@ import type {
   TreeListing,
 } from "@/types/admin";
 import type { DocSection, DocVersionSummary } from "@/types/documentation";
+import type { ActivitySummary, ApprovalRecord, Feature, Milestone, ProgressStatus } from "@/types/progress";
+
+export interface FeatureInput {
+  title: string;
+  description?: string | null;
+  expected_outcome?: string | null;
+  priority?: Feature["priority"];
+  repository_id?: number | null;
+  milestone_id?: number | null;
+  keywords?: string[];
+  related_paths?: string[];
+  manual_notes?: string | null;
+  is_public?: boolean;
+}
+
+export interface MilestoneInput {
+  title: string;
+  description?: string | null;
+  target_date?: string | null;
+  status?: Milestone["status"];
+  completed_on?: string | null;
+  is_public?: boolean;
+}
 
 export interface GraphSummary {
   analysis: {
@@ -101,6 +124,58 @@ export const adminApi = {
   scans: (id: number) => request<{ scans: Scan[] }>(`/repositories/${id}/scans`),
   tree: (id: number, path = "") => request<TreeListing>(`/repositories/${id}/tree?path=${encodeURIComponent(path)}`),
   dependencies: (id: number) => request<{ dependencies: Dependency[] }>(`/repositories/${id}/dependencies`),
+
+  // Engineering activity
+  activity: (params: { repository_id?: number | null; from?: string; to?: string; types?: string[] }) => {
+    const q = new URLSearchParams();
+    if (params.repository_id) q.set("repository_id", String(params.repository_id));
+    if (params.from) q.set("from", params.from);
+    if (params.to) q.set("to", params.to);
+    if (params.types?.length) q.set("types", params.types.join(","));
+    return request<ActivitySummary>(`/activity/summary?${q.toString()}`);
+  },
+  syncActivity: (repoId: number, full: boolean) =>
+    request<{ job_id: number }>(`/repositories/${repoId}/activity/sync`, { method: "POST", body: JSON.stringify({ full }) }),
+
+  // Project progress
+  progressProjects: () =>
+    request<{ projects: { slug: string; features: number; needs_review: number; updated_at: string | null }[] }>(
+      "/progress/projects",
+    ),
+  reviewQueue: () => request<{ features: Feature[] }>("/progress/review-queue"),
+  projectProgress: (slug: string) =>
+    request<{ slug: string; features: Feature[]; milestones: Milestone[] }>(`/projects/${slug}/progress`),
+  createFeature: (slug: string, body: FeatureInput) =>
+    request<{ feature: Feature }>(`/projects/${slug}/features`, { method: "POST", body: JSON.stringify(body) }),
+  updateFeature: (id: number, body: Partial<FeatureInput>) =>
+    request<{ feature: Feature }>(`/features/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteFeature: (id: number) => request<void>(`/features/${id}`, { method: "DELETE" }),
+  createMilestone: (slug: string, body: MilestoneInput) =>
+    request<{ milestone: Milestone }>(`/projects/${slug}/milestones`, { method: "POST", body: JSON.stringify(body) }),
+  updateMilestone: (id: number, body: MilestoneInput) =>
+    request<{ milestone: Milestone }>(`/milestones/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteMilestone: (id: number) => request<void>(`/milestones/${id}`, { method: "DELETE" }),
+  assessProject: (slug: string) => request<{ job_id: number }>(`/projects/${slug}/assess`, { method: "POST" }),
+  acceptSuggestion: (id: number, note?: string) =>
+    request<{ feature: Feature }>(`/features/${id}/accept`, { method: "POST", body: JSON.stringify({ note: note || null }) }),
+  setFeatureStatus: (
+    id: number,
+    body: { status: ProgressStatus; note?: string | null; completed_on?: string | null; blocked_reason?: string | null },
+  ) => request<{ feature: Feature }>(`/features/${id}/status`, { method: "POST", body: JSON.stringify(body) }),
+  addFeatureNote: (id: number, note: string) =>
+    request<{ feature: Feature }>(`/features/${id}/notes`, { method: "POST", body: JSON.stringify({ note }) }),
+  addFeatureEvidence: (id: number, body: { kind: string; reference: string; title?: string | null; url?: string | null }) =>
+    request<{ feature: Feature }>(`/features/${id}/evidence`, { method: "POST", body: JSON.stringify(body) }),
+  removeFeatureEvidence: (id: number, evidenceId: number) =>
+    request<void>(`/features/${id}/evidence/${evidenceId}`, { method: "DELETE" }),
+  setCompletionDate: (id: number, completed_on: string | null) =>
+    request<{ feature: Feature }>(`/features/${id}/completion-date`, { method: "POST", body: JSON.stringify({ completed_on }) }),
+  featureHistory: (id: number) =>
+    request<{
+      approvals: ApprovalRecord[];
+      assessments: { id: number; suggested_status: ProgressStatus; confidence: string; commit_sha: string | null; trigger: string; affected_by: string[]; created_at: string | null }[];
+    }>(`/features/${id}/history`),
+  job: (id: number) => request<{ job: { id: number; status: string; error: string | null } }>(`/jobs/${id}`),
 };
 
 /** Human-readable messages for ?error= codes set by the OAuth callback. */

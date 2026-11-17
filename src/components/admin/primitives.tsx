@@ -77,3 +77,24 @@ export function Spinner({ label = "Loading" }: { label?: string }) {
     </span>
   );
 }
+
+/** Shared form-control styling for the admin console. */
+export const fieldClass =
+  "h-10 w-full rounded-xl border border-border bg-background/60 px-3 text-sm text-foreground placeholder:text-foreground-secondary/70 focus:border-accent focus:outline-none";
+export const textareaClass =
+  "min-h-[4.5rem] w-full rounded-xl border border-border bg-background/60 px-3 py-2 text-sm text-foreground placeholder:text-foreground-secondary/70 focus:border-accent focus:outline-none";
+
+/** Polls a background job until it leaves queued/running (or the timeout passes). */
+export async function waitForJob(
+  fetchJob: (id: number) => Promise<{ job: { status: string; error: string | null } }>,
+  id: number,
+  timeoutMs = 180_000,
+): Promise<{ status: string; error: string | null }> {
+  const started = Date.now();
+  for (;;) {
+    const { job } = await fetchJob(id);
+    if (job.status !== "queued" && job.status !== "running") return job;
+    if (Date.now() - started > timeoutMs) return { status: job.status, error: "Still running — check again shortly." };
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}

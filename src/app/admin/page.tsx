@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Container } from "@/components/ui/Container";
 import { AdminConsole } from "@/components/admin/AdminConsole";
+import { AdminNav } from "@/components/admin/AdminNav";
 import { Spinner } from "@/components/admin/primitives";
 
 export const metadata: Metadata = {
@@ -25,6 +26,7 @@ export default function AdminPage() {
       />
       <section aria-label="Console" className="py-16 sm:py-20">
         <Container>
+          <AdminNav />
           <Suspense fallback={<Spinner />}>
             <AdminConsole />
           </Suspense>
