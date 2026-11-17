@@ -1,10 +1,15 @@
-"""code_analysis_service — incremental, cached static analysis of a repository.
+"""code_analysis_service — incremental, batched, resumable static analysis.
 
 Files are fetched by blob SHA, parsed in memory, and only the extracted
-structure (symbols, imports, routes, …) is stored in code_files. A file whose
-blob SHA and parser version are unchanged since the last analysis is reused
-without being fetched again — that is the change detection the documentation
-versioning relies on.
+structure (symbols, imports, calls, routes, …) is stored in code_files.
+
+* Incremental: a file whose blob SHA and parser version are unchanged since a
+  previous analysis is reused without being fetched.
+* Batched: files are processed in batches of ANALYSIS_BATCH_SIZE; each batch is
+  committed before the next starts, so memory stays bounded and an interrupted
+  run resumes from the last committed batch (already-parsed files are simply
+  cache hits on the next attempt).
+* Limits are configurable (0 = unlimited) and reported, never silent.
 """
 
 from __future__ import annotations
@@ -13,44 +18,33 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from posixpath import basename
 from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.discovery.sensitive import contains_private_key, is_env_template, sensitive_reason
+from app.discovery.sensitive import contains_private_key, sensitive_reason
 from app.github.client import GitHubClient, GitHubError
-from app.intelligence.parsers.config_parser import config_parser_for
-from app.intelligence.parsers.python_parser import parse_notebook, parse_python
-from app.intelligence.parsers.schema_parser import parse_env_template, parse_prisma, parse_sql
-from app.intelligence.parsers.ts_parser import parse_typescript
+from app.intelligence.parsers.registry import parser_for, support_for
 from app.models import CodeAnalysis, CodeFile, GitHubRepository, RepositoryFile
 
 log = logging.getLogger("sarvesh_os.analysis")
 
 # Bump when parser output changes so cached analyses are recomputed.
-PARSER_VERSION = 1
-JS_EXTS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
+# v2: aliases, var_types, call receivers/kinds, frameworks, multi-language parsers.
+PARSER_VERSION = 2
 
-
-def parser_for(path: str):  # noqa: ANN201
-    lower = path.lower()
-    name = basename(lower)
-    if lower.endswith(".py"):
-        return parse_python
-    if lower.endswith(".ipynb"):
-        return parse_notebook
-    if lower.endswith(JS_EXTS) and not lower.endswith((".d.ts", ".min.js")) and ".min." not in name:
-        return parse_typescript
-    if lower.endswith(".sql"):
-        return parse_sql
-    if lower.endswith(".prisma"):
-        return parse_prisma
-    if is_env_template(path):
-        return parse_env_template
-    return config_parser_for(path)
+__all__ = [
+    "PARSER_VERSION",
+    "AnalysedFile",
+    "AnalysisResult",
+    "analyse_repository",
+    "changed_files",
+    "load_analysis",
+    "parser_for",
+    "support_for",
+]
 
 
 @dataclass
@@ -94,6 +88,23 @@ def _decode(raw: bytes) -> str | None:
         return raw.decode("latin-1")
 
 
+def _candidates(db: Session, settings: Settings, repo_id: int, limits: set[str]) -> list[RepositoryFile]:
+    tree_files = db.scalars(select(RepositoryFile).where(RepositoryFile.repository_id == repo_id)).all()
+    out: list[RepositoryFile] = []
+    for f in tree_files:
+        if f.is_excluded or not f.blob_sha or sensitive_reason(f.path) or parser_for(f.path) is None:
+            continue
+        if settings.analysis_max_file_bytes and f.size_bytes > settings.analysis_max_file_bytes:
+            limits.add("analysis_max_file_bytes")
+            continue
+        out.append(f)
+    out.sort(key=_priority)
+    if settings.analysis_max_files and len(out) > settings.analysis_max_files:
+        limits.add("analysis_max_files")
+        out = out[: settings.analysis_max_files]
+    return out
+
+
 def analyse_repository(
     db: Session,
     settings: Settings,
@@ -101,42 +112,42 @@ def analyse_repository(
     repo: GitHubRepository,
     commit_sha: str,
     scan_id: int | None,
+    *,
+    ctx: Any = None,
+    record: CodeAnalysis | None = None,
 ) -> AnalysisResult:
+    """Analyse the repository's current file listing. Pass `record` to resume an interrupted analysis."""
     started = datetime.now(UTC)
-    record = CodeAnalysis(
-        repository_id=repo.id, scan_id=scan_id, commit_sha=commit_sha, status="running", started_at=started
-    )
-    db.add(record)
-    db.flush()
-
-    tree_files = db.scalars(select(RepositoryFile).where(RepositoryFile.repository_id == repo.id)).all()
+    if record is None:
+        record = CodeAnalysis(
+            repository_id=repo.id, scan_id=scan_id, commit_sha=commit_sha, status="running", started_at=started
+        )
+        db.add(record)
+        db.commit()
+        if ctx is not None:
+            ctx.save_checkpoint(analysis_id=record.id)
     limits: set[str] = set()
     warnings: list[str] = []
-    candidates: list[RepositoryFile] = []
-    for f in tree_files:
-        if f.is_excluded or not f.blob_sha or sensitive_reason(f.path) or parser_for(f.path) is None:
-            continue
-        if f.size_bytes > settings.analysis_max_file_bytes:
-            limits.add("analysis_max_file_bytes")
-            continue
-        candidates.append(f)
-    candidates.sort(key=_priority)
-    if len(candidates) > settings.analysis_max_files:
-        limits.add("analysis_max_files")
-        candidates = candidates[: settings.analysis_max_files]
+    candidates = _candidates(db, settings, repo.id, limits)
 
     cached = {c.path: c for c in db.scalars(select(CodeFile).where(CodeFile.repository_id == repo.id))}
     to_fetch: list[RepositoryFile] = []
-    budget = settings.analysis_max_total_bytes
+    budget = settings.analysis_max_total_bytes or None
     for f in candidates:
         hit = cached.get(f.path)
         if hit and hit.blob_sha == f.blob_sha and hit.parser_version == PARSER_VERSION:
             continue
-        if f.size_bytes > budget:
-            limits.add("analysis_max_total_bytes")
-            continue
-        budget -= f.size_bytes
+        if budget is not None:
+            if f.size_bytes > budget:
+                limits.add("analysis_max_total_bytes")
+                continue
+            budget -= f.size_bytes
         to_fetch.append(f)
+
+    total = len(candidates)
+    done_before = total - len(to_fetch)
+    if ctx is not None:
+        ctx.progress(done_before, total)
 
     def fetch(f: RepositoryFile) -> tuple[RepositoryFile, bytes | None, str | None]:
         try:
@@ -144,50 +155,61 @@ def analyse_repository(
         except GitHubError as exc:
             return f, None, f"{f.path}: fetch failed ({exc.status})"
 
+    fetched_paths: set[str] = set()
     fetched_bytes = 0
     failed = 0
+    batch_size = max(1, settings.analysis_batch_size)
     with ThreadPoolExecutor(max_workers=max(1, settings.analysis_fetch_workers)) as pool:
-        results = list(pool.map(fetch, to_fetch))
-    now = datetime.now(UTC)
-    for f, raw, err in results:
-        if raw is None:
-            failed += 1
-            warnings.append(err or f"{f.path}: fetch failed")
-            continue
-        fetched_bytes += len(raw)
-        text = _decode(raw)
-        del raw
-        if text is None:
-            continue
-        if contains_private_key(text):
-            warnings.append(f"{f.path}: skipped (contains private key material)")
-            continue
-        parser = parser_for(f.path)
-        try:
-            analysis = parser(f.path, text) if parser else None
-        except Exception as exc:  # noqa: BLE001 - a parser bug must not abort the whole analysis
-            log.warning("parser failed for %s: %s", f.path, type(exc).__name__)
-            analysis = None
-            failed += 1
-            warnings.append(f"{f.path}: parser error ({type(exc).__name__})")
-        del text
-        if analysis is None:
-            continue
-        row = cached.get(f.path) or CodeFile(repository_id=repo.id, path=f.path)
-        row.blob_sha = f.blob_sha or ""
-        row.language = analysis.get("language")
-        row.parser = analysis.get("parser", "unknown")
-        row.parser_version = PARSER_VERSION
-        row.size_bytes = f.size_bytes
-        row.line_count = int(analysis.get("lines") or 0)
-        row.analysis = analysis
-        row.error = "; ".join(analysis.get("errors", [])[:3]) or None
-        row.analysed_at = now
-        if f.path not in cached:
-            db.add(row)
-            cached[f.path] = row
+        for start in range(0, len(to_fetch), batch_size):
+            batch = to_fetch[start : start + batch_size]
+            now = datetime.now(UTC)
+            for f, raw, err in pool.map(fetch, batch):
+                if raw is None:
+                    failed += 1
+                    warnings.append(err or f"{f.path}: fetch failed")
+                    if err and "(401)" in err:
+                        raise GitHubError(401, "GitHub rejected the credentials during analysis")
+                    continue
+                fetched_bytes += len(raw)
+                text = _decode(raw)
+                del raw
+                if text is None:
+                    continue
+                if contains_private_key(text):
+                    warnings.append(f"{f.path}: skipped (contains private key material)")
+                    continue
+                parser = parser_for(f.path)
+                try:
+                    analysis = parser(f.path, text) if parser else None
+                except Exception as exc:  # noqa: BLE001 - a parser bug must not abort the whole analysis
+                    log.warning("parser failed", extra={"stage": "analysis", "error_type": type(exc).__name__})
+                    analysis = None
+                    failed += 1
+                    warnings.append(f"{f.path}: parser error ({type(exc).__name__})")
+                del text
+                if analysis is None:
+                    continue
+                row = cached.get(f.path) or CodeFile(repository_id=repo.id, path=f.path)
+                row.blob_sha = f.blob_sha or ""
+                row.language = analysis.get("language")
+                row.parser = analysis.get("parser", "unknown")
+                row.parser_version = PARSER_VERSION
+                row.size_bytes = f.size_bytes
+                row.line_count = int(analysis.get("lines") or 0)
+                row.analysis = analysis
+                row.error = "; ".join(analysis.get("errors", [])[:3]) or None
+                row.analysed_at = now
+                if f.path not in cached:
+                    db.add(row)
+                    cached[f.path] = row
+                fetched_paths.add(f.path)
+            # Durable checkpoint: everything parsed so far survives an interruption.
+            record.files_analysed = len(fetched_paths)
+            record.bytes_fetched = fetched_bytes
+            db.commit()
+            if ctx is not None:
+                ctx.progress(done_before + start + len(batch), total)
 
-    # Forget cached files that no longer exist (or fell out of scope).
     keep = {f.path for f in candidates}
     stale = [p for p in cached if p not in keep]
     if stale:
@@ -195,10 +217,9 @@ def analyse_repository(
     db.flush()
 
     by_path = {f.path: f for f in candidates}
-    fetched_paths = {f.path for f, raw, _ in results if raw is not None}
     files: dict[str, AnalysedFile] = {}
     for path, row in cached.items():
-        if path not in keep or row.blob_sha != (by_path[path].blob_sha or ""):
+        if path not in keep or row.blob_sha != (by_path[path].blob_sha or "") or row.parser_version != PARSER_VERSION:
             continue
         meta = by_path[path]
         files[path] = AnalysedFile(
@@ -219,14 +240,58 @@ def analyse_repository(
     record.limits_hit = sorted(limits)
     record.warnings = warnings[:100]
     record.file_manifest = {p: f.blob_sha for p, f in files.items()}
-    record.stats = {
+    record.stats = _stats(files)
+    db.commit()
+    return AnalysisResult(record, files)
+
+
+def load_analysis(db: Session, record: CodeAnalysis) -> AnalysisResult:
+    """Rebuild an AnalysisResult from the cache for a completed analysis (used when resuming later stages)."""
+    manifest = record.file_manifest or {}
+    rows = db.scalars(
+        select(CodeFile).where(
+            CodeFile.repository_id == record.repository_id, CodeFile.path.in_(list(manifest) or [""])
+        )
+    ).all()
+    meta = {
+        f.path: f
+        for f in db.scalars(
+            select(RepositoryFile).where(
+                RepositoryFile.repository_id == record.repository_id, RepositoryFile.path.in_(list(manifest) or [""])
+            )
+        )
+    }
+    files = {
+        r.path: AnalysedFile(
+            r.path,
+            r.blob_sha,
+            meta[r.path].category if r.path in meta else "source",
+            r.language,
+            r.size_bytes,
+            r.analysis,
+            reused=True,
+        )
+        for r in rows
+        if manifest.get(r.path) == r.blob_sha
+    }
+    return AnalysisResult(record, files)
+
+
+def _stats(files: dict[str, AnalysedFile]) -> dict[str, Any]:
+    by_language: dict[str, int] = {}
+    for f in files.values():
+        support = support_for(f.path)
+        key = support.language if support else (f.analysis.get("parser") or "config")
+        by_language[key] = by_language.get(key, 0) + 1
+    return {
         "symbols": sum(len(f.analysis.get("symbols", [])) for f in files.values()),
         "endpoints": sum(len(f.analysis.get("endpoints", [])) for f in files.values()),
         "entities": sum(len(f.analysis.get("entities", [])) for f in files.values()),
+        "calls": sum(len(f.analysis.get("calls", [])) for f in files.values()),
         "by_parser": _count(f.analysis.get("parser", "?") for f in files.values()),
+        "by_language": by_language,
         "parse_errors": sum(1 for f in files.values() if f.analysis.get("errors")),
     }
-    return AnalysisResult(record, files)
 
 
 def _count(items: Any) -> dict[str, int]:

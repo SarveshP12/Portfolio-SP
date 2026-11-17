@@ -111,6 +111,9 @@ def new_analysis(language: str, parser: str) -> dict[str, Any]:
         "external": [],
         "markers": [],
         "tests": [],
+        "aliases": [],
+        "var_types": [],
+        "frameworks": [],
         "errors": [],
     }
 
@@ -149,6 +152,9 @@ def cap(analysis: dict[str, Any]) -> dict[str, Any]:
         "external",
         "markers",
         "tests",
+        "aliases",
+        "var_types",
+        "frameworks",
     ):
         analysis[key] = analysis[key][:MAX_ITEMS]
     return analysis

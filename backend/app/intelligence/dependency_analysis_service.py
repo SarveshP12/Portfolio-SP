@@ -18,6 +18,7 @@ from typing import Any
 
 from app.discovery.catalog import PY_IMPORTS, lookup
 from app.intelligence.code_analysis_service import AnalysedFile
+from app.intelligence.import_resolution import RepoIndex, resolve
 from app.models import RepositoryDependency
 
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
@@ -221,27 +222,48 @@ def analyse_dependencies(files: dict[str, AnalysedFile], declared: list[Reposito
         pkg = external.setdefault(f"{ecosystem}:{name}", ExternalPackage(ecosystem, name))
         pkg.files.setdefault(path, line)
 
+    index = RepoIndex(files)
     for path, f in files.items():
         a = f.analysis
-        is_py = a.get("parser", "").startswith("python")
+        parser = a.get("parser", "")
+        is_py = parser.startswith("python")
+        is_js = parser in ("tree-sitter-ts", "tree-sitter-tsx", "tree-sitter-js")
         for imp in a.get("imports", []):
             module = imp.get("module") or ""
             line = imp.get("line") or 1
+            if not is_py and not is_js:
+                targets, external_pkg = resolve(parser, path, module, index)
+                for t in targets:
+                    if t != path:
+                        internal.append(
+                            {"source": path, "target": t, "line": line, "names": imp.get("names", []), "module": module}
+                        )
+                if external_pkg:
+                    ext(external_pkg[0], external_pkg[1], path, line)
+                continue
             if is_py:
                 level = imp.get("level", 0) or 0
                 if level:
                     targets = []
                     if module:
-                        t = py_index.resolve_relative(path, level, module, None)
-                        if t:
-                            targets.append(t)
+                        rel = py_index.resolve_relative(path, level, module, None)
+                        if rel:
+                            targets.append(rel)
                     for n in imp.get("names", []):
-                        t = py_index.resolve_relative(path, level, module, n)
-                        if t:
-                            targets.append(t)
+                        rel = py_index.resolve_relative(path, level, module, n)
+                        if rel:
+                            targets.append(rel)
                     if targets:
                         for t in dict.fromkeys(targets):
-                            internal.append({"source": path, "target": t, "line": line, "names": imp.get("names", [])})
+                            internal.append(
+                                {
+                                    "source": path,
+                                    "target": t,
+                                    "line": line,
+                                    "names": imp.get("names", []),
+                                    "module": module,
+                                }
+                            )
                     else:
                         unresolved.append({"source": path, "module": "." * level + module, "line": line})
                     continue
@@ -252,7 +274,15 @@ def analyse_dependencies(files: dict[str, AnalysedFile], declared: list[Reposito
                         if target:
                             break
                 if target:
-                    internal.append({"source": path, "target": target, "line": line, "names": imp.get("names", [])})
+                    internal.append(
+                        {
+                            "source": path,
+                            "target": target,
+                            "line": line,
+                            "names": imp.get("names", []),
+                            "module": module,
+                        }
+                    )
                     continue
                 top = module.split(".")[0]
                 if not top or top in STDLIB:
@@ -262,7 +292,15 @@ def analyse_dependencies(files: dict[str, AnalysedFile], declared: list[Reposito
             else:
                 target = _resolve_js(module, path, paths)
                 if target:
-                    internal.append({"source": path, "target": target, "line": line, "names": imp.get("names", [])})
+                    internal.append(
+                        {
+                            "source": path,
+                            "target": target,
+                            "line": line,
+                            "names": imp.get("names", []),
+                            "module": module,
+                        }
+                    )
                     continue
                 if module.startswith((".", "@/", "~/")):
                     unresolved.append({"source": path, "module": module, "line": line})
