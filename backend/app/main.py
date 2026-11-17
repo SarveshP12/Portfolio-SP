@@ -13,21 +13,21 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import text
 
-from app.api import auth, documentation, public, repositories, webhooks
+from app.api import activity, assistant, auth, documentation, graph, jobs, progress, public, repositories, webhooks
 from app.config import get_settings
 from app.db import get_engine, get_sessionmaker
-from app.intelligence.documentation_versioning_service import fail_stale_versions
-from app.services.sync import fail_stale_scans
+from app.jobs.handlers import reconcile_orphans
+from app.logging_config import configure_logging
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+configure_logging()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
-        fail_stale_scans()
+        # Jobs are recovered by workers; here we only fail records no job will ever resume.
         with get_sessionmaker()() as db:
-            fail_stale_versions(db, get_settings().docs_stale_after_minutes)
+            reconcile_orphans(db, get_settings())
     except Exception:  # noqa: BLE001 - DB may be unmigrated; /health reports it
         logging.getLogger("sarvesh_os").warning("Could not check for stale jobs (is the database migrated?)")
     yield
@@ -52,6 +52,13 @@ def create_app() -> FastAPI:
     app.include_router(webhooks.router)
     app.include_router(public.router)
     app.include_router(documentation.router)
+    app.include_router(jobs.router)
+    app.include_router(graph.router)
+    app.include_router(activity.router)
+    app.include_router(activity.public_router)
+    app.include_router(progress.router)
+    app.include_router(progress.public_router)
+    app.include_router(assistant.router)
 
     @app.get("/health", tags=["health"])
     def health() -> dict:
