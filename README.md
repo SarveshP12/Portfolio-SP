@@ -11,7 +11,10 @@ npm run build      # production build
 npm start          # serve the production build
 npm run lint
 npm run typecheck
+npm run test:e2e   # Playwright browser tests (see backend/README.md → Checks)
 ```
+
+Full local stack: in `backend/`, run `uvicorn app.main:app --port 8000` and `python -m app.worker`; then run `npm run dev` with `BACKEND_URL=http://127.0.0.1:8000` in `.env.local`.
 
 ## Private repository console (`/admin`)
 
