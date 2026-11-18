@@ -15,6 +15,8 @@ const STAT_IDS = new Set<EngineeringStat["id"]>(["contributions", "repositories"
 
 export interface LiveActivity extends EngineeringActivity {
   generatedAt: string | null;
+  /** Anonymous per-day counts from private repositories included in the heatmap and total (0 = none). */
+  privateContributions: number;
 }
 
 function githubUrl(value: unknown): string | null {
@@ -34,6 +36,7 @@ interface RawActivity {
   events?: ActivityEvent[];
   repositories?: RepositorySummary[];
   generated_at?: string;
+  private_contributions?: number;
 }
 
 export async function getLiveActivity(): Promise<LiveActivity | null> {
@@ -55,6 +58,8 @@ export async function getLiveActivity(): Promise<LiveActivity | null> {
         .map((e) => ({ ...e, href: githubUrl(e.href) })),
       repositories: (data.repositories ?? []).slice(0, 3).map((r) => ({ ...r, url: githubUrl(r.url) })),
       generatedAt: data.generated_at ?? null,
+      privateContributions:
+        Number.isInteger(data.private_contributions) && (data.private_contributions ?? 0) > 0 ? (data.private_contributions as number) : 0,
     };
   } catch {
     return null;

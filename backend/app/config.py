@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     activity_commit_detail_max: int = 300  # commits whose changed files are fetched per sync
     activity_sync_interval_minutes: int = 60  # scheduled incremental sync (0 disables)
     activity_full_sync_interval_hours: int = 168  # periodic full sync (weekly)
+    # Add private-repository activity to the public heatmap/total as anonymous per-day counts
+    # (no names, messages, links or files), like GitHub's "private contributions" setting.
+    public_include_private_contributions: bool = False
     progress_recent_days: int = 60  # commits/PRs this recent count as "current development"
 
     # Documentation generation.

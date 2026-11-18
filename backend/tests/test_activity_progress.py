@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from app.activity.scheduler import schedule_due
 from app.config import get_settings
 from app.db import get_sessionmaker
-from app.models import ActivitySyncState, GitHubActivity, Job, ProgressApprovalRecord
+from app.models import ActivitySyncState, GitHubActivity, GitHubRepository, Job, ProgressApprovalRecord
 from app.security.webhooks import compute_signature
 from tests.conftest import CSRF, sign_in
 from tests.fake_github import REPO_ID
@@ -112,6 +112,83 @@ def test_private_repository_activity_is_never_public(client, github):
     _sync(client, repo_id)
     client.cookies.clear()
     assert client.get("/public/activity").json() == {"source": "none"}
+
+
+def _recent(repo_id: int | None = None) -> None:
+    with get_sessionmaker()() as db:  # bring fixture dates into the public 12-month window
+        q = select(GitHubActivity)
+        if repo_id is not None:
+            q = q.where(GitHubActivity.repository_id == repo_id)
+        for a in db.scalars(q):
+            a.occurred_at = datetime.now(UTC) - timedelta(days=3)
+        db.commit()
+
+
+def _private_contributions_on(monkeypatch) -> None:
+    monkeypatch.setenv("PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS", "true")
+    get_settings.cache_clear()
+
+
+def test_private_contributions_are_anonymous_counts_only(client, github, monkeypatch):
+    repo_id = _setup(client, github, public=False)
+    _sync(client, repo_id)
+    _recent()
+    client.cookies.clear()
+    assert client.get("/public/activity").json() == {"source": "none"}  # off by default
+
+    _private_contributions_on(monkeypatch)
+    data = client.get("/public/activity").json()
+    assert data["source"] == "github" and data["private_contributions"] == 7
+    assert data["calendar"]["total"] == 7
+    contributions = next(s for s in data["stats"] if s["id"] == "contributions")
+    assert contributions["value"] == 7 and "private" in contributions["caption"]
+    # Nothing identifying about the private repository leaves the backend.
+    assert data["events"] == [] and data["repositories"] == []
+    body = json.dumps(data)
+    for leak in ("demo", "octo-admin", "Add item catalogue", "payments", "backend/app", "github.com", "main"):
+        assert leak not in body, leak
+
+
+def test_private_counts_add_to_public_activity(client, github, monkeypatch):
+    public_id = _setup(client, github, public=True)
+    _sync(client, public_id)
+    client.patch(f"/repositories/{public_id}", json={"show_on_portfolio": True}, headers=CSRF)
+    with get_sessionmaker()() as db:  # a second, private repository with the same history
+        repo = db.get(GitHubRepository, public_id)
+        clone = GitHubRepository(
+            **{
+                c.name: getattr(repo, c.name)
+                for c in GitHubRepository.__table__.columns
+                if c.name not in ("id", "github_repo_id", "full_name", "name")
+            },
+            github_repo_id=999_001,
+            full_name="octo-admin/secret-lab",
+            name="secret-lab",
+        )
+        clone.is_private, clone.visibility, clone.show_on_portfolio = True, "private", False
+        db.add(clone)
+        db.flush()
+        for a in db.scalars(select(GitHubActivity).where(GitHubActivity.repository_id == public_id)).all():
+            db.add(
+                GitHubActivity(
+                    repository_id=clone.id,
+                    activity_type=a.activity_type,
+                    external_id=f"p-{a.external_id}",
+                    occurred_at=a.occurred_at,
+                    title="Secret prototype work",
+                    url="https://github.com/octo-admin/secret-lab",
+                )
+            )
+        db.commit()
+    _recent()
+    client.cookies.clear()
+    public_only = client.get("/public/activity").json()
+    _private_contributions_on(monkeypatch)
+    both = client.get("/public/activity").json()
+    assert both["calendar"]["total"] == public_only["calendar"]["total"] * 2
+    assert both["private_contributions"] == public_only["calendar"]["total"]
+    assert both["events"] == public_only["events"] and both["repositories"] == public_only["repositories"]
+    assert "secret" not in json.dumps(both).lower()
 
 
 def test_assessment_rules_and_human_verification(client, github):
