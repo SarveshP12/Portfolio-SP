@@ -76,7 +76,14 @@ export async function ActivitySection() {
                 Live from GitHub
               </span>
               <span className="mt-1 block">
-                Public repositories shown on this portfolio only.
+                {live?.privateContributions ? (
+                  <>
+                    Public repositories shown on this portfolio, plus {live.privateContributions.toLocaleString("en-GB")} private
+                    contributions (counted, not shown).
+                  </>
+                ) : (
+                  "Public repositories shown on this portfolio only."
+                )}
                 {updated && !Number.isNaN(updated.getTime()) && (
                   <> Updated {updated.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}.</>
                 )}

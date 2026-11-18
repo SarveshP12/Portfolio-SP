@@ -227,6 +227,9 @@ Every action is recorded in `progress_approval_records`. UI: `/admin/progress`.
 - **Which repositories:** imported ones with `show_on_portfolio` set (the default), toggled in `/admin`. Repositories that aren't public on GitHub or are no longer accessible are always excluded, whatever the flag says.
 - **Which fields:** a fixed allowlist of data GitHub already shows publicly (name, description, URL, homepage, languages, topics, stars, forks, last push) plus detected technology names. It never includes file paths, evidence, errors, README text, branches or contributors.
 
+
+**Private contributions (optional).** With `PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS=true`, activity from tracked private repositories is added to the public heatmap and the contribution total as anonymous per-day counts, like GitHub's own "include private contributions" setting. Only timestamps are read from those rows: no repository name, commit message, link, file or branch is ever returned. The recent-activity list, repository cards and PR/issue counts stay public-only, and the homepage badge states how many private contributions are included. The setting is off by default.
+
 ## Security
 
 - **Tokens.** Fernet-encrypted (`TOKEN_ENCRYPTION_KEY`) in `github_integrations`. They are never serialised, logged or sent to the browser. A check constraint forbids credentials on a disconnected integration.

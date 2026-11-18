@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.api.serializers import iso
@@ -195,28 +195,58 @@ def _public_repos(db: Session) -> dict[int, GitHubRepository]:
     }
 
 
-@public_router.get("/activity")
-def public_activity(response: Response, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Real activity of public, portfolio-visible repositories only — in the EngineeringActivity shape the
-    homepage renders. Issue titles, private repositories and branch details are never included."""
-    repos = _public_repos(db)
-    response.headers["Cache-Control"] = "public, max-age=300"
-    if not repos:
-        return {"source": "none"}
-    today = datetime.now(UTC).date()
-    start_day = today - timedelta(days=364)
-    rows = db.scalars(
-        select(GitHubActivity)
-        .where(
-            GitHubActivity.repository_id.in_(list(repos)),
+def _private_contribution_days(db: Session, start_day: date) -> Counter[date]:
+    """Per-day contribution counts from private repositories. Only the timestamp column is read, so no
+    name, message, link, file or branch of a private repository can reach the response."""
+    private_ids = select(GitHubRepository.id).where(
+        or_(GitHubRepository.is_private.is_(True), GitHubRepository.visibility != "public"),
+        GitHubRepository.tracking_enabled.is_(True),
+        GitHubRepository.connection_status != "inaccessible",
+    )
+    times = db.scalars(
+        select(GitHubActivity.occurred_at).where(
+            GitHubActivity.repository_id.in_(private_ids),
             GitHubActivity.occurred_at >= datetime.combine(start_day, datetime.min.time(), UTC),
             GitHubActivity.activity_type.in_(CONTRIBUTION_TYPES),
         )
-        .order_by(GitHubActivity.occurred_at.desc())
     ).all()
-    if not rows:
+    return Counter(_day(t) for t in times)
+
+
+@public_router.get("/activity")
+def public_activity(
+    response: Response, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)
+) -> dict[str, Any]:
+    """Real activity of public, portfolio-visible repositories — in the EngineeringActivity shape the homepage
+    renders. Issue titles, private repositories and branch details are never included. With
+    PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS, private activity adds anonymous per-day counts to the heatmap and
+    the contribution total only."""
+    repos = _public_repos(db)
+    response.headers["Cache-Control"] = "public, max-age=300"
+    today = datetime.now(UTC).date()
+    start_day = today - timedelta(days=364)
+    private_days: Counter[date] = (
+        _private_contribution_days(db, start_day) if settings.public_include_private_contributions else Counter()
+    )
+    private_total = sum(private_days.values())
+    if not repos and not private_total:
         return {"source": "none"}
-    per_day: Counter[date] = Counter(_day(a.occurred_at) for a in rows)
+    rows = (
+        []
+        if not repos
+        else db.scalars(
+            select(GitHubActivity)
+            .where(
+                GitHubActivity.repository_id.in_(list(repos)),
+                GitHubActivity.occurred_at >= datetime.combine(start_day, datetime.min.time(), UTC),
+                GitHubActivity.activity_type.in_(CONTRIBUTION_TYPES),
+            )
+            .order_by(GitHubActivity.occurred_at.desc())
+        ).all()
+    )
+    if not rows and not private_total:
+        return {"source": "none"}
+    per_day: Counter[date] = Counter(_day(a.occurred_at) for a in rows) + private_days
     prs = {(a.repository_id, a.external_id) for a in rows if a.activity_type == "pull_request"}
     issues = sum(1 for a in rows if a.activity_type == "issue")
     events = []
@@ -240,15 +270,20 @@ def public_activity(response: Response, db: Session = Depends(get_db)) -> dict[s
         "source": "github",
         "calendar": _calendar(per_day, start_day, today),
         "stats": [
-            {"id": "contributions", "label": "Contributions", "value": len(rows), "caption": "last 12 months"},
+            {
+                "id": "contributions",
+                "label": "Contributions",
+                "value": len(rows) + private_total,
+                "caption": "last 12 months, incl. private" if private_total else "last 12 months",
+            },
             {
                 "id": "repositories",
                 "label": "Active repositories",
                 "value": len({a.repository_id for a in rows}),
                 "caption": "public, last 12 months",
             },
-            {"id": "pullRequests", "label": "Pull requests", "value": len(prs), "caption": "opened, last 12 months"},
-            {"id": "issues", "label": "Issues", "value": issues, "caption": "opened, last 12 months"},
+            {"id": "pullRequests", "label": "Pull requests", "value": len(prs), "caption": "public, last 12 months"},
+            {"id": "issues", "label": "Issues", "value": issues, "caption": "public, last 12 months"},
             {
                 "id": "stars",
                 "label": "Stars",
@@ -271,5 +306,6 @@ def public_activity(response: Response, db: Session = Depends(get_db)) -> dict[s
                 repos.values(), key=lambda r: r.pushed_at or datetime.min.replace(tzinfo=UTC), reverse=True
             )[:3]
         ],
+        "private_contributions": private_total,
         "generated_at": iso(datetime.now(UTC)),
     }
