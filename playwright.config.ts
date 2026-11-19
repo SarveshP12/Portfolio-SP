@@ -50,6 +50,7 @@ export default defineConfig({
       reuseExistingServer: false,
       env: {
         BACKEND_URL: `http://127.0.0.1:${BACKEND_PORT}`,
+        PROXY_SHARED_SECRET: "e2e-proxy-secret", // same as backend/tests/e2e_server.py
         NEXT_DIST_DIR: ".next-e2e",
         E2E_PORT: String(PORT),
       },

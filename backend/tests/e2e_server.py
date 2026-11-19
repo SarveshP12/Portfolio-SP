@@ -46,6 +46,9 @@ def main() -> None:
             "LLM_PROVIDER": "none",
             "SESSION_TTL_HOURS": "12",
             "ACTIVITY_SYNC_INTERVAL_MINUTES": "0",
+            # As in production: direct requests without the secret are refused, so the site's
+            # server-side fetches and the /api/backend proxy must both send it.
+            "PROXY_SHARED_SECRET": "e2e-proxy-secret",
         }
     )
 
@@ -62,7 +65,8 @@ def main() -> None:
     gh_client.set_transport(fake.transport())
     csrf = {"x-sos-csrf": "1"}
     app = create_app()
-    with TestClient(app, base_url=args.app_url) as c:
+    # Seeding talks to the API directly, so it presents the proxy secret like the site does.
+    with TestClient(app, base_url=args.app_url, headers={"x-sos-proxy-secret": "e2e-proxy-secret"}) as c:
         start = c.get("/auth/github/login", follow_redirects=False)
         state = start.headers["location"].split("state=")[1].split("&")[0]
         c.get(f"/auth/github/callback?code=abc&state={state}", follow_redirects=False)

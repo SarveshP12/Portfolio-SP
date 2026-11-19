@@ -4,6 +4,9 @@ Notable changes. Newest first. Format loosely follows *Keep a Changelog*.
 
 ## Unreleased
 
+### Fixed
+- With `PROXY_SHARED_SECRET` set, the homepage activity, repository list, published documentation and project progress fell back to sample data or nothing: their server-side fetches did not send the secret and the API refused them. They now go through `src/lib/backend.ts`, which adds it. Playwright now runs with the secret on (regression: `case study shows only approved progress` fails without the fix).
+
 ### Security
 - `PROXY_SHARED_SECRET`: when set (Vercel and Render), the API refuses every request that did not come through the Next.js proxy (404; `/health` stays open), and the visitor address used for rate limits comes only from the proxy. The proxy no longer forwards a visitor-supplied `X-Forwarded-For`.
 - Data retention: the worker prunes expired sessions, finished jobs and their events, and old webhook delivery ids (`RETENTION_JOB_DAYS`, `RETENTION_WEBHOOK_DAYS`, default 90). Evidence is never pruned.

@@ -9,6 +9,7 @@
  * numbers as real.
  */
 import type { ActivityEvent, ContributionCalendar, EngineeringActivity, EngineeringStat, RepositorySummary } from "@/types/content";
+import { backendHeaders, backendUrl } from "@/lib/backend";
 
 const REVALIDATE_SECONDS = 60;
 const EVENT_TYPES = new Set<ActivityEvent["type"]>(["commit", "pull-request", "issue", "repository", "release", "milestone"]);
@@ -72,9 +73,9 @@ interface RawActivity {
 }
 
 export async function getLiveActivity(): Promise<LiveActivity | null> {
-  const base = (process.env.BACKEND_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
   try {
-    const res = await fetch(`${base}/public/activity`, {
+    const res = await fetch(backendUrl(`/public/activity`), {
+      headers: backendHeaders(),
       next: { revalidate: REVALIDATE_SECONDS },
       signal: AbortSignal.timeout(5000),
     });

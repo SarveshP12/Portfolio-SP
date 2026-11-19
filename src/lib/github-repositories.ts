@@ -10,6 +10,7 @@
  * Import only from server components (it reads the server-only BACKEND_URL).
  */
 import type { PublishedDocumentation } from "@/types/documentation";
+import { backendHeaders, backendUrl } from "@/lib/backend";
 
 export interface PortfolioRepository {
   id: number;
@@ -45,9 +46,9 @@ function isSafeHttpUrl(value: string | null): value is string {
 }
 
 export async function getPortfolioRepositories(): Promise<PortfolioRepository[]> {
-  const base = (process.env.BACKEND_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
   try {
-    const res = await fetch(`${base}/public/repositories`, {
+    const res = await fetch(backendUrl(`/public/repositories`), {
+      headers: backendHeaders(),
       next: { revalidate: REVALIDATE_SECONDS },
       signal: AbortSignal.timeout(5000),
     });
@@ -64,9 +65,9 @@ export async function getPortfolioRepositories(): Promise<PortfolioRepository[]>
 /** Approved-and-published documentation for one repository, or null. */
 export async function getPublishedDocumentation(repositoryId: number): Promise<PublishedDocumentation | null> {
   if (!Number.isInteger(repositoryId) || repositoryId <= 0) return null;
-  const base = (process.env.BACKEND_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
   try {
-    const res = await fetch(`${base}/public/repositories/${repositoryId}/documentation`, {
+    const res = await fetch(backendUrl(`/public/repositories/${repositoryId}/documentation`), {
+      headers: backendHeaders(),
       next: { revalidate: REVALIDATE_SECONDS },
       signal: AbortSignal.timeout(8000),
     });

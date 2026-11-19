@@ -7,6 +7,7 @@
  * from private repositories. Suggested (unreviewed) statuses never appear here.
  */
 import type { PublicProgress, PublicProgressStatus } from "@/types/progress";
+import { backendHeaders, backendUrl } from "@/lib/backend";
 
 const REVALIDATE_SECONDS = 60;
 const STATUSES = new Set<PublicProgressStatus>(["completed", "in_progress", "planned", "blocked", "unable_to_verify"]);
@@ -24,9 +25,9 @@ function safeUrl(value: unknown): string | null {
 
 export async function getPublicProgress(slug: string): Promise<PublicProgress | null> {
   if (!SLUG.test(slug)) return null;
-  const base = (process.env.BACKEND_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
   try {
-    const res = await fetch(`${base}/public/projects/${slug}/progress`, {
+    const res = await fetch(backendUrl(`/public/projects/${slug}/progress`), {
+      headers: backendHeaders(),
       next: { revalidate: REVALIDATE_SECONDS },
       signal: AbortSignal.timeout(5000),
     });
