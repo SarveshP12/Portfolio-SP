@@ -73,8 +73,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          # Node 24 ships npm 11, which wrote package-lock.json. npm 10 (Node 22) rejects this lockfile:
-          # it treats optional peer dependencies (ajv, picomatch) differently and reports it out of sync.
+          # CI uses npm's default peer-dependency handling. Regenerate package-lock.json with
+          # `npm install --legacy-peer-deps=false` if your npm config sets legacy-peer-deps=true,
+          # or `npm ci` here will reject it as out of sync.
           node-version: "24"
           cache: npm
       - run: npm ci
