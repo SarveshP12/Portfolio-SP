@@ -311,13 +311,18 @@ export type ActivityDataSource = "sample" | "github";
 export interface ContributionDay {
   /** ISO date (YYYY-MM-DD). */
   date: string;
+  /** All contributions that day (public + private). */
   count: number;
+  /** Anonymous private share of `count`; absent when private contributions are not included. */
+  private?: number;
 }
 
 /** Weeks run Sunday → Saturday, oldest first (GitHub's layout). */
 export interface ContributionCalendar {
   weeks: ContributionDay[][];
   total: number;
+  /** Private share of `total`, present only when the per-day split is exact. */
+  private?: number;
 }
 
 export type EngineeringStatId = "contributions" | "repositories" | "pullRequests" | "issues" | "stars";

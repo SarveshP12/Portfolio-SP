@@ -135,6 +135,25 @@ class GitHubClient:
             match = _LINK_NEXT.search(resp.headers.get("link", ""))
             url = match.group(1) if match else None
 
+    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        """POST a GraphQL query; returns `data`. GraphQL errors (HTTP 200 with `errors`) raise GitHubError."""
+        resp = self._http.post(
+            f"{self._api}/graphql", json={"query": query, "variables": variables}, headers=self._headers
+        )
+        if resp.status_code >= 400:
+            raise _error_from(resp)
+        body = resp.json()
+        errors = body.get("errors") if isinstance(body, dict) else None
+        if errors:
+            first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+            kind = str(first.get("type") or "")
+            status_code = 429 if kind == "RATE_LIMITED" else 404 if kind == "NOT_FOUND" else 422
+            raise GitHubError(status_code, str(first.get("message") or "GraphQL error")[:300])
+        data = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(data, dict):
+            raise GitHubError(502, "GraphQL response had no data")
+        return data
+
     # -- endpoints -------------------------------------------------------
     def get_authenticated_user(self) -> dict[str, Any]:
         return self.get_json("/user")

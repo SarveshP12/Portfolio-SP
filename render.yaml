@@ -2,6 +2,7 @@
 #
 #   sarvesh-os-api     FastAPI web service, reached only through the site's /api/backend proxy
 #   sarvesh-os-worker  background worker: scans, documentation, activity syncs, progress
+#   sarvesh-os-daily-sync  cron, once a day: GitHub profile contributions + activity of every tracked repository
 #
 # Secrets are `sync: false`: Render asks for them when the blueprint is first applied.
 # Use the same values for both services. The database is your Supabase Postgres.
@@ -46,7 +47,7 @@ services:
       - key: VIEWER_GITHUB_USER_IDS
         sync: false
       - key: PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS # anonymous private counts in the public heatmap
-        value: "false"
+        value: "true"
       - key: LLM_PROVIDER # "none" or "anthropic"
         value: none
       - key: ANTHROPIC_API_KEY # only needed when LLM_PROVIDER=anthropic
@@ -87,8 +88,40 @@ services:
       - key: VIEWER_GITHUB_USER_IDS
         sync: false
       - key: PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS # anonymous private counts in the public heatmap
-        value: "false"
+        value: "true"
       - key: LLM_PROVIDER # "none" or "anthropic"
         value: none
       - key: ANTHROPIC_API_KEY # only needed when LLM_PROVIDER=anthropic
         sync: false
+
+  - type: cron
+    name: sarvesh-os-daily-sync
+    runtime: python
+    rootDir: backend
+    plan: starter
+    schedule: "30 0 * * *" # every day at 00:30 UTC (06:00 IST)
+    buildCommand: pip install .
+    startCommand: python -m app.daily_sync
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: ENVIRONMENT
+        value: production
+      - key: JOBS_EXECUTION
+        value: worker
+      - key: LOG_FORMAT
+        value: json
+      - key: APP_URL
+        sync: false
+      - key: DATABASE_URL # same Supabase connection string as the API and worker
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY # must match the API's key: it decrypts the stored GitHub token
+        sync: false
+      - key: GITHUB_CLIENT_ID # needed to refresh an expired GitHub user token
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: ADMIN_GITHUB_USER_IDS # whose GitHub profile is read
+        sync: false
+      - key: PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS
+        value: "true"

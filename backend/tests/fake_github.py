@@ -164,6 +164,10 @@ class FakeGitHub:
         self.issue_expiring_tokens = False
         self.fail_repo_lookup = False
         self.public_repo = False
+        # GraphQL user.contributionsCollection served at POST /graphql (None = user not found).
+        self.contributions: dict[str, Any] | None = None
+        self.graphql_requests: list[dict[str, Any]] = []
+        self.graphql_errors: list[dict[str, Any]] | None = None
         now = "2026-11-10T10:00:00Z"
         # Activity fixtures (commits, PRs, issues, CI) for the activity/progress engine.
         self.commits: list[dict[str, Any]] = [
@@ -316,6 +320,13 @@ class FakeGitHub:
         if not auth.startswith("Bearer ghu_"):
             return httpx.Response(401, json={"message": "Bad credentials"})
 
+        if path == "/graphql" and request.method == "POST":
+            body = json.loads(request.content)
+            self.graphql_requests.append(body)
+            if self.graphql_errors:
+                return httpx.Response(200, json={"errors": self.graphql_errors})
+            user = None if self.contributions is None else {"contributionsCollection": self.contributions}
+            return httpx.Response(200, json={"data": {"user": user}})
         if path == "/user":
             return httpx.Response(200, json=self.current_user)
         if path == "/user/repos":

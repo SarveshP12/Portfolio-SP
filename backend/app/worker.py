@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 
+from app.activity.profile import schedule_profile
 from app.activity.scheduler import schedule_due
 from app.config import get_settings
 from app.db import get_sessionmaker
@@ -52,6 +53,7 @@ def _loop(
                     reconcile_orphans(db, settings)
                     if not once:
                         schedule_due(db, settings)
+                        schedule_profile(db, settings)
                     if not once and time.monotonic() - last_retention > settings.retention_interval_minutes * 60:
                         last_retention = time.monotonic()
                         apply_retention(db, settings)

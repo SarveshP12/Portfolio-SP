@@ -11,13 +11,20 @@ from pydantic import BaseModel
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.activity.profile import enqueue_profile_job, profile_login
 from app.api.serializers import iso
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.jobs.dispatch import dispatch
 from app.jobs.handlers import enqueue_activity_job
 from app.jobs.queue import JobAlreadyActive
-from app.models import ACTIVITY_TYPES, ActivitySyncState, GitHubActivity, GitHubRepository
+from app.models import (
+    ACTIVITY_TYPES,
+    ActivitySyncState,
+    GitHubActivity,
+    GitHubProfileContributions,
+    GitHubRepository,
+)
 from app.security.auth import Principal, current_principal, require_admin
 
 router = APIRouter(tags=["activity"])
@@ -42,8 +49,11 @@ def _parse_day(value: str | None, default: date) -> date:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Dates must be YYYY-MM-DD.") from exc
 
 
-def _calendar(counts: dict[date, int], start: date, end: date) -> dict[str, Any]:
-    """GitHub layout: weeks run Sunday → Saturday, oldest first."""
+def _calendar(
+    counts: dict[date, int], start: date, end: date, private: dict[date, int] | None = None
+) -> dict[str, Any]:
+    """GitHub layout: weeks run Sunday → Saturday, oldest first. `count` is the day's total; with `private`
+    given, each day also carries the anonymous private share of that total."""
     first = start - timedelta(days=(start.weekday() + 1) % 7)
     last = end + timedelta(days=(5 - end.weekday()) % 7)
     weeks: list[list[dict[str, Any]]] = []
@@ -51,10 +61,17 @@ def _calendar(counts: dict[date, int], start: date, end: date) -> dict[str, Any]
     while day <= last:
         week = []
         for _ in range(7):
-            week.append({"date": day.isoformat(), "count": counts.get(day, 0) if start <= day <= end else 0})
+            in_range = start <= day <= end
+            cell: dict[str, Any] = {"date": day.isoformat(), "count": counts.get(day, 0) if in_range else 0}
+            if private is not None:
+                cell["private"] = private.get(day, 0) if in_range else 0
+            week.append(cell)
             day += timedelta(days=1)
         weeks.append(week)
-    return {"weeks": weeks, "total": sum(v for d, v in counts.items() if start <= d <= end)}
+    out: dict[str, Any] = {"weeks": weeks, "total": sum(v for d, v in counts.items() if start <= d <= end)}
+    if private is not None:
+        out["private"] = sum(v for d, v in private.items() if start <= d <= end)
+    return out
 
 
 def _day(dt: datetime) -> date:
@@ -178,6 +195,46 @@ def sync_now(
     return {"job_id": job.id}
 
 
+@router.get("/activity/profile")
+def profile_status(
+    _: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Whole-profile contribution snapshot: which login, when it was refreshed, totals and the last error."""
+    login = profile_login(db, settings)
+    row = db.get(GitHubProfileContributions, login) if login else None
+    return {
+        "login": login,
+        "interval_minutes": settings.github_profile_sync_interval_minutes,
+        "fetched_at": iso(row.fetched_at) if row else None,
+        "last_attempt_at": iso(row.last_attempt_at) if row else None,
+        "last_error": row.last_error if row else None,
+        "total_contributions": row.total_contributions if row else 0,
+        "private_contributions": row.private_contributions if row else 0,
+        "restricted_contributions": row.restricted_contributions if row else 0,
+        "split_complete": row.split_complete if row else True,
+        "by_type": row.by_type if row else {},
+    }
+
+
+@router.post("/activity/profile/sync", status_code=status.HTTP_202_ACCEPTED)
+def profile_sync_now(
+    background: BackgroundTasks,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    if profile_login(db, settings) is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "No GitHub profile to read: connect GitHub as an admin.")
+    try:
+        job = enqueue_profile_job(db, settings, created_by=principal.github_login)
+    except JobAlreadyActive as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, "A profile refresh is already active.") from exc
+    dispatch(background, settings, job.id)
+    return {"job_id": job.id}
+
+
 # -- public -------------------------------------------------------------------------------
 
 
@@ -213,14 +270,63 @@ def _private_contribution_days(db: Session, start_day: date) -> Counter[date]:
     return Counter(_day(t) for t in times)
 
 
+ProfileView = tuple[Counter[date], Counter[date] | None, int, int, dict[str, dict[str, int]], datetime]
+
+
+def _profile_days(db: Session, settings: Settings, start_day: date, today: date) -> ProfileView | None:
+    """From the whole-profile snapshot: days, per-day private share (None = not exact), public total, private
+    total, by-type counts and refresh time. None when it cannot be shown under the current setting."""
+    login = profile_login(db, settings)
+    row = db.get(GitHubProfileContributions, login) if login else None
+    if row is None or row.fetched_at is None:
+        return None
+
+    def window(values: dict[str, int]) -> Counter[date]:
+        out: Counter[date] = Counter()
+        for key, n in (values or {}).items():
+            try:
+                d = date.fromisoformat(key)
+            except ValueError:
+                continue
+            if start_day <= d <= today and isinstance(n, int) and n > 0:
+                out[d] = n
+        return out
+
+    days, private_days = window(row.days), window(row.private_days)
+    total = sum(days.values())
+    exact = row.split_complete and row.restricted_contributions == 0
+    by_type = row.by_type or {}
+    if settings.public_include_private_contributions:
+        private_total = min(row.private_contributions, total)
+        return days, private_days if exact else None, total - private_total, private_total, by_type, row.fetched_at
+    if row.private_contributions == 0:
+        return days, None, total, 0, by_type, row.fetched_at
+    if not exact:
+        return None  # private work cannot be separated per day: never publish it mixed in
+    public_days: Counter[date] = Counter()
+    for d, n in days.items():
+        if n - private_days.get(d, 0) > 0:
+            public_days[d] = n - private_days.get(d, 0)
+    return public_days, None, sum(public_days.values()), 0, by_type, row.fetched_at
+
+
+def _public_count(by_type: dict[str, dict[str, int]], kind: str) -> int:
+    counts = by_type.get(kind) or {}
+    return max(0, int(counts.get("total", 0)) - int(counts.get("private", 0)))
+
+
+MAX_PUBLIC_EVENTS = 7  # recent activity list on the homepage
+MAX_PUBLIC_REPOSITORIES = 12  # every portfolio-visible repository, bounded
+
+
 @public_router.get("/activity")
 def public_activity(
     response: Response, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)
 ) -> dict[str, Any]:
     """Real activity of public, portfolio-visible repositories — in the EngineeringActivity shape the homepage
     renders. Issue titles, private repositories and branch details are never included. With
-    PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS, private activity adds anonymous per-day counts to the heatmap and
-    the contribution total only."""
+    PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS, private activity adds anonymous per-day counts to the heatmap (each
+    day's `private` share is reported beside its total) and the contribution total only."""
     repos = _public_repos(db)
     response.headers["Cache-Control"] = "public, max-age=300"
     today = datetime.now(UTC).date()
@@ -229,7 +335,8 @@ def public_activity(
         _private_contribution_days(db, start_day) if settings.public_include_private_contributions else Counter()
     )
     private_total = sum(private_days.values())
-    if not repos and not private_total:
+    profile = _profile_days(db, settings, start_day, today)
+    if not repos and not private_total and profile is None:
         return {"source": "none"}
     rows = (
         []
@@ -244,11 +351,19 @@ def public_activity(
             .order_by(GitHubActivity.occurred_at.desc())
         ).all()
     )
-    if not rows and not private_total:
+    if not rows and not private_total and profile is None:
         return {"source": "none"}
     per_day: Counter[date] = Counter(_day(a.occurred_at) for a in rows) + private_days
-    prs = {(a.repository_id, a.external_id) for a in rows if a.activity_type == "pull_request"}
+    public_total = len(rows)
+    split: Counter[date] | None = private_days if settings.public_include_private_contributions else None
+    by_type: dict[str, dict[str, int]] = {}
+    profile_fetched: datetime | None = None
+    if profile is not None:  # the whole GitHub profile, not only imported repositories
+        per_day, split, public_total, private_total, by_type, profile_fetched = profile
+    prs = len({(a.repository_id, a.external_id) for a in rows if a.activity_type == "pull_request"})
     issues = sum(1 for a in rows if a.activity_type == "issue")
+    if by_type:
+        prs, issues = _public_count(by_type, "pullRequests"), _public_count(by_type, "issues")
     events = []
     type_map = {"commit": "commit", "pull_request_merged": "pull-request", "release": "release"}
     for a in rows:
@@ -264,17 +379,19 @@ def public_activity(
                 "href": a.url,
             }
         )
-        if len(events) >= 12:
+        if len(events) >= MAX_PUBLIC_EVENTS:
             break
     return {
         "source": "github",
-        "calendar": _calendar(per_day, start_day, today),
+        "calendar": _calendar(per_day, start_day, today, split),
         "stats": [
             {
                 "id": "contributions",
                 "label": "Contributions",
-                "value": len(rows) + private_total,
-                "caption": "last 12 months, incl. private" if private_total else "last 12 months",
+                "value": public_total + private_total,
+                "caption": f"{public_total:,} public · {private_total:,} private"
+                if private_total
+                else "last 12 months",
             },
             {
                 "id": "repositories",
@@ -282,7 +399,7 @@ def public_activity(
                 "value": len({a.repository_id for a in rows}),
                 "caption": "public, last 12 months",
             },
-            {"id": "pullRequests", "label": "Pull requests", "value": len(prs), "caption": "public, last 12 months"},
+            {"id": "pullRequests", "label": "Pull requests", "value": prs, "caption": "public, last 12 months"},
             {"id": "issues", "label": "Issues", "value": issues, "caption": "public, last 12 months"},
             {
                 "id": "stars",
@@ -304,8 +421,11 @@ def public_activity(
             }
             for r in sorted(
                 repos.values(), key=lambda r: r.pushed_at or datetime.min.replace(tzinfo=UTC), reverse=True
-            )[:3]
+            )[:MAX_PUBLIC_REPOSITORIES]
         ],
+        "public_contributions": public_total,
         "private_contributions": private_total,
+        "contributions_source": "profile" if profile is not None else "repositories",
+        "profile_fetched_at": iso(profile_fetched) if profile_fetched else None,
         "generated_at": iso(datetime.now(UTC)),
     }

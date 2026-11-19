@@ -590,7 +590,7 @@ class DocumentationClaim(Base):
 # Durable jobs, versioned graphs, call sites (migration 0004)
 # ---------------------------------------------------------------------------
 
-JOB_TYPES = ("scan", "documentation", "activity", "progress")
+JOB_TYPES = ("scan", "documentation", "activity", "progress", "profile")
 JOB_STATUSES = ("queued", "running", "completed", "failed", "cancelled", "retrying")
 ACTIVE_JOB_STATUSES = ("queued", "running", "retrying")
 CALL_CONFIDENCES = ("high", "medium", "unresolved")
@@ -832,6 +832,45 @@ class ActivitySyncState(Base):
     last_head_sha: Mapped[str | None] = mapped_column(String(64))
     last_error: Mapped[str | None] = mapped_column(Text)
     warnings: Mapped[list[str]] = mapped_column(JSONType, nullable=False, default=list)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+
+class GitHubProfileContributions(Base):
+    """Last successful contribution calendar of a GitHub profile (migration 0006). Dates and counts only."""
+
+    __tablename__ = "github_profile_contributions"
+    __table_args__ = (
+        CheckConstraint(
+            "total_contributions >= 0 AND private_contributions >= 0 "
+            "AND private_contributions <= total_contributions "
+            "AND restricted_contributions >= 0 AND restricted_contributions <= private_contributions",
+            name="github_profile_counts_check",
+        ),
+        CheckConstraint(
+            "window_start IS NULL OR window_end IS NULL OR window_start <= window_end",
+            name="github_profile_window_check",
+        ),
+    )
+
+    login: Mapped[str] = mapped_column(Text, primary_key=True)
+    days: Mapped[dict[str, int]] = mapped_column(JSONType, nullable=False, default=dict)
+    private_days: Mapped[dict[str, int]] = mapped_column(JSONType, nullable=False, default=dict)
+    window_start: Mapped[date | None] = mapped_column(Date)
+    window_end: Mapped[date | None] = mapped_column(Date)
+    total_contributions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    private_contributions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    restricted_contributions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    split_complete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    by_type: Mapped[dict[str, dict[str, int]]] = mapped_column(JSONType, nullable=False, default=dict)
+    fetched_at: Mapped[datetime | None] = _ts()
+    last_attempt_at: Mapped[datetime | None] = _ts()
+    last_error: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

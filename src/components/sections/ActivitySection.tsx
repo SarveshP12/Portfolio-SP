@@ -25,7 +25,9 @@ export async function ActivitySection() {
   const live = await getLiveActivity();
   const { source, calendar, stats, events, repositories } = live ?? engineeringActivity;
   const sample = source === "sample";
-  const updated = live?.generatedAt ? new Date(live.generatedAt) : null;
+  const updatedAt = live?.profileFetchedAt ?? live?.generatedAt ?? null;
+  const updated = updatedAt ? new Date(updatedAt) : null;
+  const scope = live?.contributionsSource === "profile" ? "My GitHub profile" : "Public repositories shown on this portfolio";
   const githubUrl = profile.socials.find((s) => s.id === "github")?.href ?? null;
 
   return (
@@ -78,14 +80,26 @@ export async function ActivitySection() {
               <span className="mt-1 block">
                 {live?.privateContributions ? (
                   <>
-                    Public repositories shown on this portfolio, plus {live.privateContributions.toLocaleString("en-GB")} private
-                    contributions (counted, not shown).
+                    {scope}: {live.publicContributions.toLocaleString("en-GB")} public and{" "}
+                    {live.privateContributions.toLocaleString("en-GB")} private contributions. Private work is counted, not
+                    shown.
                   </>
                 ) : (
-                  "Public repositories shown on this portfolio only."
+                  `${scope}, public contributions only.`
                 )}
                 {updated && !Number.isNaN(updated.getTime()) && (
-                  <> Updated {updated.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}.</>
+                  <>
+                    {" "}
+                    Updated{" "}
+                    {updated.toLocaleString("en-GB", {
+                      day: "numeric",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      timeZone: "UTC",
+                    })}{" "}
+                    UTC.
+                  </>
                 )}
               </span>
             </p>

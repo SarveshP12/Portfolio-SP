@@ -97,6 +97,10 @@ class Settings(BaseSettings):
     # Add private-repository activity to the public heatmap/total as anonymous per-day counts
     # (no names, messages, links or files), like GitHub's "private contributions" setting.
     public_include_private_contributions: bool = False
+    # Whole-profile contribution calendar (GitHub GraphQL), refreshed by the worker scheduler.
+    # Login defaults to the connected admin's; its GitHub token is used to read it.
+    github_profile_login: str = ""
+    github_profile_sync_interval_minutes: int = 1440  # daily; 0 disables (the daily_sync cron also refreshes)
     progress_recent_days: int = 60  # commits/PRs this recent count as "current development"
 
     # Data retention (app/maintenance.py). Evidence is never pruned; these cover operational records.

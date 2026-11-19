@@ -16,6 +16,9 @@ Notable changes. Newest first. Format loosely follows *Keep a Changelog*.
 - The backend test suite and the Playwright test server read the developer's `backend/.env`, so local flags could change results (three privacy tests failed with `PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS=true`). Settings now honour `SOS_ENV_FILE`; tests set it to empty.
 
 ### Added
+- Homepage activity: recent activity shows the latest 7 events; selected repositories shows every portfolio-visible public repository (up to 12) instead of 3.
+- Whole GitHub profile contribution calendar on the homepage, refreshed daily by the `sarvesh-os-daily-sync` Render cron (`python -m app.daily_sync`, 00:30 UTC) and by the worker every `GITHUB_PROFILE_SYNC_INTERVAL_MINUTES` (default 1440) through GitHub's GraphQL API. Includes work in repositories not imported into SARVESH.OS. Admin: `GET /activity/profile`, `POST /activity/profile/sync`. Migration `0006_github_profile_contributions.sql`.
+- Homepage activity shows public and private contributions separately: badge, contributions stat ("N public · M private"), heatmap footer and per-day tooltip. Private work stays anonymous counts only (no names, messages or links). `render.yaml` now enables `PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS`.
 - `GET /webhooks/deliveries` and a *Recent deliveries* panel in `/admin/activity` (failures highlighted, no payloads).
 - CI job running the backend suite against PostgreSQL 16, with migrations applied twice.
 - `robots.txt` (disallows `/admin` and `/api/`), `sitemap.xml` and canonical `metadataBase`, from `SITE_URL` or Vercel's production domain.

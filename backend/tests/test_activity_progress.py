@@ -141,7 +141,11 @@ def test_private_contributions_are_anonymous_counts_only(client, github, monkeyp
     assert data["source"] == "github" and data["private_contributions"] == 7
     assert data["calendar"]["total"] == 7
     contributions = next(s for s in data["stats"] if s["id"] == "contributions")
-    assert contributions["value"] == 7 and "private" in contributions["caption"]
+    assert contributions["value"] == 7 and contributions["caption"] == "0 public · 7 private"
+    assert data["public_contributions"] == 0
+    days = [d for week in data["calendar"]["weeks"] for d in week]
+    assert set().union(*(d.keys() for d in days)) == {"date", "count", "private"}  # counts only
+    assert sum(d["private"] for d in days) == 7 and all(d["private"] == d["count"] for d in days)
     # Nothing identifying about the private repository leaves the backend.
     assert data["events"] == [] and data["repositories"] == []
     body = json.dumps(data)
@@ -187,6 +191,14 @@ def test_private_counts_add_to_public_activity(client, github, monkeypatch):
     both = client.get("/public/activity").json()
     assert both["calendar"]["total"] == public_only["calendar"]["total"] * 2
     assert both["private_contributions"] == public_only["calendar"]["total"]
+    assert both["public_contributions"] == public_only["public_contributions"] == public_only["calendar"]["total"]
+    # Off: days carry no private share. On: each day's private share equals the cloned public history.
+    public_days = [d for week in public_only["calendar"]["weeks"] for d in week]
+    both_days = [d for week in both["calendar"]["weeks"] for d in week]
+    assert all("private" not in d for d in public_days)
+    for pub, mixed in zip(public_days, both_days, strict=True):
+        assert mixed["date"] == pub["date"]
+        assert mixed["private"] == pub["count"] and mixed["count"] == pub["count"] * 2
     assert both["events"] == public_only["events"] and both["repositories"] == public_only["repositories"]
     assert "secret" not in json.dumps(both).lower()
 

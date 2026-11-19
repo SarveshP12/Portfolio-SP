@@ -13,6 +13,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.activity.ingestion import sync_activity
+from app.activity.profile import ProfileUnavailable, sync_profile
 from app.config import Settings
 from app.github.client import GitHubError
 from app.intelligence import documentation_versioning_service as versioning
@@ -232,6 +233,16 @@ def handle_progress(ctx: Any, payload: dict[str, Any], settings: Settings, facto
     )
 
 
+def handle_profile(ctx: Any, payload: dict[str, Any], settings: Settings, factory: SessionFactory) -> dict[str, Any]:
+    return sync_profile(settings, factory)
+
+
+def profile_message(exc: Exception) -> str:
+    if isinstance(exc, ProfileUnavailable):
+        return str(exc)
+    return safe_message(exc)
+
+
 def _no_record(payload: dict[str, Any], message: str, exc: BaseException | None, factory: SessionFactory) -> None:
     """Activity/progress failures live on the job record itself."""
 
@@ -269,6 +280,7 @@ JOB_TYPES: dict[str, JobType] = {
     "documentation": JobType(handle_documentation, fail_documentation, safe_error),
     "activity": JobType(handle_activity, _no_record, safe_message),
     "progress": JobType(handle_progress, _no_record, safe_message),
+    "profile": JobType(handle_profile, _no_record, profile_message),
 }
 
 
@@ -282,6 +294,7 @@ def classify(exc: Exception) -> bool:
         exc,
         (
             integrations.IntegrationUnavailable,
+            ProfileUnavailable,
             TokenCipherError,
             PermanentJobError,
             versioning.InvalidTransition,

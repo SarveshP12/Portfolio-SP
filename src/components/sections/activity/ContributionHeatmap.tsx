@@ -47,6 +47,12 @@ export function ContributionHeatmap({ calendar, sample }: { calendar: Contributi
     () => weeks.flat().reduce((a, b) => (b.count > a.count ? b : a), { date: weeks[0][0].date, count: 0 }),
     [weeks],
   );
+  // Only live data with an exact public/private split carries a private share.
+  const privateTotal = useMemo(() => {
+    if (calendar.private !== undefined) return calendar.private;
+    const days = weeks.flat();
+    return days.some((d) => d.private !== undefined) ? days.reduce((sum, d) => sum + (d.private ?? 0), 0) : null;
+  }, [calendar.private, weeks]);
   const first = weeks[0][0].date;
   const last = weeks.at(-1)!.at(-1)!.date;
 
@@ -64,7 +70,8 @@ export function ContributionHeatmap({ calendar, sample }: { calendar: Contributi
     <div ref={wrapRef} className="relative">
       <p className="sr-only">
         {sample ? "Sample data. " : ""}
-        {calendar.total} contributions between {dayFmt.format(toDate(first))} and {dayFmt.format(toDate(last))}. Busiest day:{" "}
+        {calendar.total} contributions
+        {privateTotal !== null ? ` (${calendar.total - privateTotal} public, ${privateTotal} private)` : ""} between {dayFmt.format(toDate(first))} and {dayFmt.format(toDate(last))}. Busiest day:{" "}
         {dayFmt.format(toDate(busiest.date))} with {busiest.count}.
       </p>
 
@@ -123,6 +130,12 @@ export function ContributionHeatmap({ calendar, sample }: { calendar: Contributi
           <span className="font-medium">
             {tip.day.count === 0 ? "No" : tip.day.count} contribution{tip.day.count === 1 ? "" : "s"}
           </span>
+          {tip.day.private !== undefined && tip.day.count > 0 && (
+            <span className="text-foreground-secondary">
+              {" "}
+              ({tip.day.count - tip.day.private} public · {tip.day.private} private)
+            </span>
+          )}
           <span className="text-foreground-secondary"> · {dayFmt.format(toDate(tip.day.date))}</span>
           {sample && <span className="ml-1.5 font-mono text-[0.625rem] uppercase text-status-pending">sample</span>}
         </div>
@@ -131,6 +144,11 @@ export function ContributionHeatmap({ calendar, sample }: { calendar: Contributi
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-[0.6875rem] text-foreground-secondary">
         <p>
           <span className="font-mono text-foreground">{calendar.total.toLocaleString("en-GB")}</span> contributions ·{" "}
+          {privateTotal !== null && (
+            <>
+              {(calendar.total - privateTotal).toLocaleString("en-GB")} public · {privateTotal.toLocaleString("en-GB")} private ·{" "}
+            </>
+          )}
           {monthFmt.format(toDate(first))} {toDate(first).getUTCFullYear()} – {monthFmt.format(toDate(last))} {toDate(last).getUTCFullYear()}
         </p>
         <div className="flex items-center gap-1.5 font-mono" aria-hidden>
