@@ -73,7 +73,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          # Node 24 ships npm 11, which wrote package-lock.json. npm 10 (Node 22) rejects this lockfile:
+          # it treats optional peer dependencies (ajv, picomatch) differently and reports it out of sync.
+          node-version: "24"
           cache: npm
       - run: npm ci
       - run: npm run typecheck
