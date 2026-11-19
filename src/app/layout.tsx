@@ -7,10 +7,11 @@ import { PageBackdrop } from "@/components/effects/PageBackdrop";
 import { ScrollProgress } from "@/components/effects/ScrollProgress";
 import { CvAction } from "@/components/ui/CvAction";
 import { fontVariables } from "@/lib/fonts";
-import { siteConfig } from "@/lib/site";
+import { siteConfig, siteUrl } from "@/lib/site";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  ...(siteUrl ? { metadataBase: new URL(siteUrl) } : {}),
   title: {
     default: `${siteConfig.title} | ${siteConfig.name}`,
     template: `%s | ${siteConfig.name}`,
