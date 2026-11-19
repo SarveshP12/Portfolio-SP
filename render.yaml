@@ -1,33 +1,41 @@
 # Render blueprint for the SARVESH.OS backend (the Next.js site is deployed separately on Vercel).
 #
-#   sarvesh-os-api     FastAPI web service, reached only through the site's /api/backend proxy
-#   sarvesh-os-worker  background worker: scans, documentation, activity syncs, progress
-#   sarvesh-os-daily-sync  cron, once a day: GitHub profile contributions + activity of every tracked repository
+# Free setup: one free web service, no paid worker or cron.
+#
+#   sarvesh-os-api  FastAPI web service, reached only through the site's /api/backend proxy.
+#                   Runs jobs in-process (JOBS_EXECUTION=inline). Free instances sleep after
+#                   ~15 idle minutes and take 30-60 s to wake.
+#
+# The daily refresh (GitHub profile contributions, activity of every tracked repository, and any
+# queued or interrupted jobs) runs as a scheduled GitHub Actions workflow instead of a Render cron:
+# .github/workflows/daily-sync.yml.
 #
 # Secrets are `sync: false`: Render asks for them when the blueprint is first applied.
-# Use the same values for both services. The database is your Supabase Postgres.
+# The database is your Supabase Postgres.
 services:
   - type: web
     name: sarvesh-os-api
     runtime: python
     rootDir: backend
-    plan: starter
+    plan: free
     buildCommand: pip install .
-    # Migrations are idempotent (already-applied files are skipped).
-    preDeployCommand: python -m app.migrate
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    # Free instances have no pre-deploy step, so migrations run at start-up. They are idempotent
+    # (already-applied files are skipped), so a restart or wake-up only checks and moves on.
+    startCommand: python -m app.migrate && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.6
       - key: ENVIRONMENT
         value: production
-      - key: JOBS_EXECUTION
-        value: worker
+      - key: JOBS_EXECUTION # no worker on the free plan: jobs run inside the API process
+        value: inline
       - key: COOKIE_SECURE
         value: "true"
       - key: LOG_FORMAT
         value: json
+      - key: GITHUB_PROFILE_SYNC_INTERVAL_MINUTES # the scheduler only runs in a worker; the daily workflow refreshes
+        value: "0"
       - key: APP_URL # your Vercel site, e.g. https://sarvesh-os.vercel.app (no trailing slash)
         sync: false
       - key: DATABASE_URL # Supabase connection string (pooler, sslmode=require)
@@ -52,76 +60,3 @@ services:
         value: none
       - key: ANTHROPIC_API_KEY # only needed when LLM_PROVIDER=anthropic
         sync: false
-
-  - type: worker
-    name: sarvesh-os-worker
-    runtime: python
-    rootDir: backend
-    plan: starter
-    buildCommand: pip install .
-    startCommand: python -m app.worker
-    envVars:
-      - key: PYTHON_VERSION
-        value: 3.12.6
-      - key: ENVIRONMENT
-        value: production
-      - key: JOBS_EXECUTION
-        value: worker
-      - key: COOKIE_SECURE
-        value: "true"
-      - key: LOG_FORMAT
-        value: json
-      - key: APP_URL # your Vercel site, e.g. https://sarvesh-os.vercel.app (no trailing slash)
-        sync: false
-      - key: DATABASE_URL # Supabase connection string (pooler, sslmode=require)
-        sync: false
-      - key: TOKEN_ENCRYPTION_KEY # must match the key the existing tokens were encrypted with
-        sync: false
-      - key: GITHUB_CLIENT_ID
-        sync: false
-      - key: GITHUB_CLIENT_SECRET
-        sync: false
-      - key: GITHUB_WEBHOOK_SECRET
-        sync: false
-      - key: ADMIN_GITHUB_USER_IDS
-        sync: false
-      - key: VIEWER_GITHUB_USER_IDS
-        sync: false
-      - key: PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS # anonymous private counts in the public heatmap
-        value: "true"
-      - key: LLM_PROVIDER # "none" or "anthropic"
-        value: none
-      - key: ANTHROPIC_API_KEY # only needed when LLM_PROVIDER=anthropic
-        sync: false
-
-  - type: cron
-    name: sarvesh-os-daily-sync
-    runtime: python
-    rootDir: backend
-    plan: starter
-    schedule: "30 0 * * *" # every day at 00:30 UTC (06:00 IST)
-    buildCommand: pip install .
-    startCommand: python -m app.daily_sync
-    envVars:
-      - key: PYTHON_VERSION
-        value: 3.12.6
-      - key: ENVIRONMENT
-        value: production
-      - key: JOBS_EXECUTION
-        value: worker
-      - key: LOG_FORMAT
-        value: json
-      - key: APP_URL
-        sync: false
-      - key: DATABASE_URL # same Supabase connection string as the API and worker
-        sync: false
-      - key: TOKEN_ENCRYPTION_KEY # must match the API's key: it decrypts the stored GitHub token
-        sync: false
-      - key: GITHUB_CLIENT_ID # needed to refresh an expired GitHub user token
-        sync: false
-      - key: GITHUB_CLIENT_SECRET
-        sync: false
-      - key: ADMIN_GITHUB_USER_IDS # whose GitHub profile is read
-        sync: false
-      - key: PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS
-        value: "true"

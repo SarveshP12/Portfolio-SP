@@ -1,11 +1,14 @@
-"""Daily refresh, run by a cron job (Render cron service `sarvesh-os-daily-sync`, schedule in render.yaml).
+"""Daily refresh, run by a scheduled GitHub Actions workflow (.github/workflows/daily-sync.yml).
 
     python -m app.daily_sync
 
 Queues a whole-profile contribution refresh and an incremental activity sync for every tracked repository,
-regardless of the worker scheduler's intervals, then runs those jobs to completion and exits. Uses the same
-durable job queue as the worker, so a job that is already queued or running is not duplicated, and a running
-worker may pick some of them up instead. Exits non-zero when any of the queued jobs failed.
+regardless of the worker scheduler's intervals, then drains the queue and exits: those jobs, the scans or
+documentation they enqueue, and anything else runnable (including jobs a sleeping free-plan API abandoned,
+which the worker's recovery pass re-queues). Uses the same durable job queue as the worker, so a job that is
+already queued or running is not duplicated. Exits non-zero when any of the jobs it queued failed.
+
+In production this runs from GitHub Actions (.github/workflows/daily-sync.yml), not on Render.
 """
 
 from __future__ import annotations
@@ -26,7 +29,6 @@ from app.models import GitHubIntegration, GitHubRepository, Job
 from app.worker import main as run_worker
 
 log = logging.getLogger("sarvesh_os.daily_sync")
-JOB_TYPES = "profile,activity"
 
 
 def enqueue_daily(created_by: str = "system:cron") -> list[int]:
@@ -58,7 +60,7 @@ def main() -> int:
     configure_logging()
     queued = enqueue_daily()
     log.info("daily sync queued", extra={"status": f"{len(queued)} jobs"})
-    run_worker(["--once", "--types", JOB_TYPES])
+    run_worker(["--once"])  # every runnable job type: there is no separate worker on the free plan
     with get_sessionmaker()() as db:
         failed = [j.id for j in db.scalars(select(Job).where(Job.id.in_(queued or [-1]))) if j.status == "failed"]
     if failed:

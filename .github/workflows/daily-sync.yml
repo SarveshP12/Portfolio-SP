@@ -1,0 +1,62 @@
+# Daily refresh of the production data, in place of a paid Render worker and cron.
+#
+# Runs `python -m app.daily_sync` against the production Supabase database: refreshes the whole GitHub
+# profile contribution calendar and the activity of every tracked repository, then drains any other
+# queued or interrupted jobs (scans, documentation, progress). Afterwards it wakes the free Render API
+# so the next visitor does not wait for a cold start.
+#
+# Repository secrets (Settings -> Secrets and variables -> Actions), same values as on Render:
+#   DATABASE_URL, TOKEN_ENCRYPTION_KEY, GH_CLIENT_ID, GH_CLIENT_SECRET, ADMIN_GITHUB_USER_IDS
+#   (GitHub forbids secret names starting with GITHUB_, so the OAuth app's id and secret are stored as GH_*.)
+# Optional repository variable: API_URL (the Render service URL, e.g. https://sarvesh-os-api.onrender.com)
+name: Daily sync
+
+on:
+  schedule:
+    - cron: "30 0 * * *" # every day at 00:30 UTC (06:00 IST); GitHub may start it a few minutes late
+  workflow_dispatch: # "Run workflow" button for a manual refresh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      SOS_ENV_FILE: ""
+      ENVIRONMENT: production
+      JOBS_EXECUTION: worker # follow-up jobs are queued and drained by this run
+      LOG_FORMAT: json
+      PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS: "true"
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY }}
+      GITHUB_CLIENT_ID: ${{ secrets.GH_CLIENT_ID }}
+      GITHUB_CLIENT_SECRET: ${{ secrets.GH_CLIENT_SECRET }}
+      ADMIN_GITHUB_USER_IDS: ${{ secrets.ADMIN_GITHUB_USER_IDS }}
+    steps:
+      - name: Check secrets
+        run: |
+          missing=""
+          for name in DATABASE_URL TOKEN_ENCRYPTION_KEY GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET ADMIN_GITHUB_USER_IDS; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then echo "::error::Missing repository secrets:$missing"; exit 1; fi
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - run: pip install .
+      - run: python -m app.daily_sync
+      - name: Wake the API
+        if: ${{ always() && vars.API_URL != '' }}
+        run: curl --silent --show-error --max-time 120 --retry 3 --retry-delay 10 --output /dev/null --write-out "health %{http_code}\n" "${{ vars.API_URL }}/health"
