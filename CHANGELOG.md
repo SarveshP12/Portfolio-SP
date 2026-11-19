@@ -1,0 +1,29 @@
+# Changelog
+
+Notable changes. Newest first. Format loosely follows *Keep a Changelog*.
+
+## Unreleased
+
+### Security
+- `PROXY_SHARED_SECRET`: when set (Vercel and Render), the API refuses every request that did not come through the Next.js proxy (404; `/health` stays open), and the visitor address used for rate limits comes only from the proxy. The proxy no longer forwards a visitor-supplied `X-Forwarded-For`.
+- Data retention: the worker prunes expired sessions, finished jobs and their events, and old webhook delivery ids (`RETENTION_JOB_DAYS`, `RETENTION_WEBHOOK_DAYS`, default 90). Evidence is never pruned.
+- Project assistant rate limiter: a full client table no longer clears every client's limit. It evicts only expired entries and refuses new clients while full. Previously, rotating `X-Forwarded-For` values could reset all limits.
+- Project assistant: site-wide cap on model calls per minute (`ASSISTANT_LLM_CALLS_PER_MINUTE`, default 30). Above it, answers are extractive and make no model call, so cost stays bounded whatever the client sends.
+- New `tests/test_route_access.py` enumerates every API route and fails if a non-public route accepts an anonymous caller or a viewer can mutate.
+
+### Fixed
+- A webhook delivery whose processing failed was recorded before handling, so GitHub's redelivery (same delivery id) was dropped as a duplicate and the event lost. Failures are now recorded as `error: <type>`, answered 500, and processed again on redelivery.
+- The backend test suite and the Playwright test server read the developer's `backend/.env`, so local flags could change results (three privacy tests failed with `PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS=true`). Settings now honour `SOS_ENV_FILE`; tests set it to empty.
+
+### Added
+- `GET /webhooks/deliveries` and a *Recent deliveries* panel in `/admin/activity` (failures highlighted, no payloads).
+- CI job running the backend suite against PostgreSQL 16, with migrations applied twice.
+- `robots.txt` (disallows `/admin` and `/api/`), `sitemap.xml` and canonical `metadataBase`, from `SITE_URL` or Vercel's production domain.
+- GitHub Actions CI workflow: backend lint, format, types and tests; frontend typecheck, lint and build.
+- Documentation system: `CLAUDE.md`, `CONTRIBUTING.md`, `docs/` (vision, roadmap, status, task tracker, architecture, security, testing, deployment, database, API, AI systems, frontend, backend, standards, decisions, feature documents).
+
+### Changed
+- `README.md` and `backend/README.md` updated; detailed backend behaviour moved to `docs/features/`.
+
+## Before 2026-11-19
+History is in `git log` (portfolio site, backend, repository intelligence, documentation engine, jobs, activity, progress, assistant, browser tests, Render blueprint).
