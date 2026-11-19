@@ -191,3 +191,14 @@ export interface Dependency {
   manifest_path: string;
   dependency_type: string;
 }
+
+/** GET /webhooks/deliveries — recent GitHub webhook deliveries (no payloads are stored). */
+export interface WebhookDelivery {
+  delivery_id: string;
+  event: string;
+  action: string | null;
+  repository: string | null;
+  outcome: string | null;
+  failed: boolean;
+  received_at: string | null;
+}

@@ -10,7 +10,8 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.api import activity, assistant, auth, documentation, graph, jobs, progress, public, repositories, webhooks
@@ -18,6 +19,7 @@ from app.config import get_settings
 from app.db import get_engine, get_sessionmaker
 from app.jobs.handlers import reconcile_orphans
 from app.logging_config import configure_logging
+from app.security.proxy import request_allowed
 
 configure_logging()
 
@@ -46,6 +48,17 @@ def create_app() -> FastAPI:
     )
     # No CORS middleware on purpose: the browser only reaches this API
     # same-origin through the Next.js proxy.
+    if is_prod and not settings.proxy_shared_secret:
+        logging.getLogger("sarvesh_os").warning(
+            "PROXY_SHARED_SECRET is not set: the API accepts direct requests and trusts X-Forwarded-For"
+        )
+
+    @app.middleware("http")
+    async def require_proxy(request: Request, call_next):
+        if not request_allowed(request, get_settings()):
+            return JSONResponse({"detail": "Not found."}, status_code=404)
+        return await call_next(request)
+
     app.include_router(auth.router)
     app.include_router(auth.integration_router)
     app.include_router(repositories.router)

@@ -54,6 +54,11 @@ test.describe("admin console", () => {
     expect(await selects.count()).toBeGreaterThan(0);
     await selects.first().selectOption({ index: 1 });
     await expect(page.getByText("Contribution heatmap").first()).toBeVisible();
+    // Webhook deliveries panel (T-102): the seeded ping delivery is listed as processed.
+    await expect(page.getByRole("heading", { name: "Recent deliveries" })).toBeVisible();
+    const deliveries = page.getByRole("list", { name: "Webhook deliveries" });
+    await expect(deliveries.getByText("ping").first()).toBeVisible();
+    await expect(deliveries.getByText("ok").first()).toBeVisible();
     await expectNoHorizontalOverflow(page);
     await shot(page, "admin-activity", info.project.name);
     expectClean(problems);

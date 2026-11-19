@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from typing import Annotated
 
@@ -98,6 +99,16 @@ class Settings(BaseSettings):
     public_include_private_contributions: bool = False
     progress_recent_days: int = 60  # commits/PRs this recent count as "current development"
 
+    # Data retention (app/maintenance.py). Evidence is never pruned; these cover operational records.
+    retention_job_days: int = 90  # finished jobs and their events (0 = keep forever)
+    retention_webhook_days: int = 90  # webhook delivery ids used for de-duplication (0 = keep forever)
+    retention_interval_minutes: int = 60
+
+    # Shared secret between the Next.js proxy and this API (see app/security/proxy.py). When set,
+    # requests without it are refused (except /health) and the visitor address comes only from
+    # the proxy. Set the same value as PROXY_SHARED_SECRET on Vercel.
+    proxy_shared_secret: str = ""
+
     # Documentation generation.
     llm_provider: str = "none"  # none | anthropic
     llm_model: str = "claude-opus-5-5"
@@ -111,6 +122,9 @@ class Settings(BaseSettings):
     # Project assistant (answers questions from approved documentation, with citations).
     assistant_max_tokens: int = 4000
     assistant_max_passages: int = 12
+    # Site-wide cap on assistant model calls per minute, whatever the client. Above it answers are
+    # extractive (no model call), so spoofed client addresses cannot run up the model bill.
+    assistant_llm_calls_per_minute: int = 30
     docs_auto_regenerate: bool = True  # re-generate after a scan finds a new commit (only if docs exist)
     docs_stale_after_minutes: int = 60
 
@@ -137,4 +151,7 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    # SOS_ENV_FILE overrides which dotenv file is read; an empty value reads none.
+    # The test suite sets it to "" so a developer's backend/.env never changes test behaviour.
+    env_file = os.environ.get("SOS_ENV_FILE", ".env")
+    return Settings(_env_file=env_file or None)  # type: ignore[call-arg]  # pydantic-settings init kwarg

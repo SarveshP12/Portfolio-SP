@@ -14,7 +14,9 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
+from app.api import assistant as assistant_api
 from app.api.assistant import reset_rate_limits
+from app.config import get_settings
 from app.db import get_sessionmaker
 from app.llm import factory
 from app.llm.base import LLMError, LLMResult, LLMUsage
@@ -79,7 +81,7 @@ def _reset():
     factory.set_provider_override(None)
 
 
-def test_complete_workflow(client, github):
+def test_complete_workflow(client, github, monkeypatch):
     # 1–2. Authenticate as administrator via GitHub OAuth (this also connects the GitHub integration).
     github.public_repo = True
     github.set_files(
@@ -183,6 +185,16 @@ def test_complete_workflow(client, github):
     _check_citations(out, public_claims, github)
     assert "supersecretvalue" not in llm.prompts[-1]  # only published claims are ever sent
 
+    # Site-wide model budget: once spent, answers fall back to extractive with no model call.
+    calls = len(llm.prompts)
+    monkeypatch.setenv("ASSISTANT_LLM_CALLS_PER_MINUTE", "1")
+    get_settings.cache_clear()
+    capped = client.post(f"/public/projects/{slug}/ask", json={"question": "Which API endpoints does it expose?"})
+    assert capped.status_code == 200 and capped.json()["mode"] == "extractive" and capped.json()["answer"]
+    assert len(llm.prompts) == calls
+    monkeypatch.delenv("ASSISTANT_LLM_CALLS_PER_MINUTE")
+    get_settings.cache_clear()
+
     off_topic = client.post(f"/public/projects/{slug}/ask", json={"question": "zebra quantum lasagna"}).json()
     assert off_topic["mode"] == "none" and not off_topic["answer"] and not off_topic["citations"]
 
@@ -227,3 +239,15 @@ def test_assistant_validation_and_rate_limit(client, github):
         client.post("/public/projects/nothing/ask", json={"question": "what is it?"}).status_code for _ in range(12)
     ]
     assert codes[:10] == [200] * 10 and codes[10:] == [429, 429]
+
+
+def test_rate_limiter_does_not_reset_everyone_when_full(monkeypatch):
+    """Rotating client addresses (e.g. a spoofed X-Forwarded-For) must not wipe other clients' limits."""
+    monkeypatch.setattr(assistant_api, "MAX_TRACKED_CLIENTS", 5)
+    for _ in range(assistant_api.RATE_LIMIT):
+        assert not assistant_api._rate_limited("victim")
+    assert assistant_api._rate_limited("victim")
+    for i in range(10):  # fill the table with fresh, active keys
+        assistant_api._rate_limited(f"rotating-{i}")
+    assert assistant_api._rate_limited("victim")  # still limited: nothing was cleared
+    assert assistant_api._rate_limited("brand-new")  # table full of active clients: fail closed

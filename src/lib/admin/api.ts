@@ -12,6 +12,7 @@ import type {
   TreeListing,
 } from "@/types/admin";
 import type { DocSection, DocVersionSummary } from "@/types/documentation";
+import type { WebhookDelivery } from "@/types/admin";
 import type { ActivitySummary, ApprovalRecord, Feature, Milestone, ProgressStatus } from "@/types/progress";
 
 export interface FeatureInput {
@@ -136,6 +137,8 @@ export const adminApi = {
   },
   syncActivity: (repoId: number, full: boolean) =>
     request<{ job_id: number }>(`/repositories/${repoId}/activity/sync`, { method: "POST", body: JSON.stringify({ full }) }),
+
+  webhookDeliveries: (limit = 50) => request<{ deliveries: WebhookDelivery[] }>(`/webhooks/deliveries?limit=${limit}`),
 
   // Project progress
   progressProjects: () =>
