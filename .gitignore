@@ -80,3 +80,5 @@ npm-debug.log*
 /e2e/artifacts/
 /.next-e2e/
 *.log
+
+.vercel
