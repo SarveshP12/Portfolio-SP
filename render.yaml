@@ -41,6 +41,8 @@ services:
         sync: false
       - key: ADMIN_GITHUB_USER_IDS
         sync: false
+      - key: PROXY_SHARED_SECRET # same value as on Vercel; direct requests to this API are refused
+        sync: false
       - key: VIEWER_GITHUB_USER_IDS
         sync: false
       - key: PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS # anonymous private counts in the public heatmap

@@ -14,6 +14,7 @@ VIEWER_ID = 2002
 
 # Configure before the app modules read settings. TEST_DATABASE_URL lets the
 # same suite run against a real (migrated) PostgreSQL instance.
+os.environ["SOS_ENV_FILE"] = ""  # never read backend/.env: tests see only what is set here
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{(_tmp / 'test.db').as_posix()}"
 os.environ["TOKEN_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
 os.environ["GITHUB_CLIENT_ID"] = "Iv1.testclient"

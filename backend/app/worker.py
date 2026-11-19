@@ -29,6 +29,7 @@ from app.jobs import queue
 from app.jobs.handlers import reconcile_orphans
 from app.jobs.runner import run_job, worker_identity
 from app.logging_config import configure_logging
+from app.maintenance import apply_retention
 
 log = logging.getLogger("sarvesh_os.worker")
 RECOVERY_INTERVAL_SECONDS = 30
@@ -41,6 +42,7 @@ def _loop(
     factory = get_sessionmaker()
     worker_id = worker_identity(f"t{index}")
     last_recovery = 0.0
+    last_retention = 0.0
     while not stop.is_set():
         if index == 0 and time.monotonic() - last_recovery > RECOVERY_INTERVAL_SECONDS:
             last_recovery = time.monotonic()
@@ -50,6 +52,9 @@ def _loop(
                     reconcile_orphans(db, settings)
                     if not once:
                         schedule_due(db, settings)
+                    if not once and time.monotonic() - last_retention > settings.retention_interval_minutes * 60:
+                        last_retention = time.monotonic()
+                        apply_retention(db, settings)
                 if recovered:
                     log.warning("recovered abandoned jobs", extra={"worker_id": worker_id, "status": str(recovered)})
             except Exception:  # noqa: BLE001 - keep the worker alive

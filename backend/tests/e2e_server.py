@@ -32,6 +32,7 @@ def main() -> None:
 
     os.environ.update(
         {
+            "SOS_ENV_FILE": "",  # never read backend/.env
             "DATABASE_URL": f"sqlite:///{(out / 'e2e.db').as_posix()}",
             "TOKEN_ENCRYPTION_KEY": Fernet.generate_key().decode(),
             "GITHUB_CLIENT_ID": "Iv1.testclient",
@@ -81,6 +82,20 @@ def main() -> None:
         )
         c.post(f"/repositories/{repo_id}/sync", headers=csrf)
         c.post(f"/repositories/{repo_id}/activity/sync", json={"full": True}, headers=csrf)
+        # One signed webhook delivery, so the admin deliveries panel has a real row.
+        from app.security.webhooks import compute_signature
+
+        ping = json.dumps({"zen": "Keep it logically awesome."}).encode()
+        c.post(
+            "/webhooks/github",
+            content=ping,
+            headers={
+                "content-type": "application/json",
+                "x-github-event": "ping",
+                "x-github-delivery": "e2e-ping-1",
+                "x-hub-signature-256": compute_signature("test-webhook-secret", ping),
+            },
+        )
         # Features for a hand-written case study, linked to the repository.
         slug = "turbofan-engine-digital-twin"
         ids = []

@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import type { Repository } from "@/types/admin";
 import type { ActivitySummary } from "@/types/progress";
 import { ErrorNote, fieldClass, Panel, Spinner, Stat, StatusBadge, waitForJob } from "./primitives";
+import { WebhookDeliveries } from "./WebhookDeliveries";
 
 const TYPES: { id: string; label: string }[] = [
   { id: "commit", label: "Commits" },
@@ -352,6 +353,8 @@ export function ActivityDashboard() {
           </ul>
         )}
       </Panel>
+
+      <WebhookDeliveries />
     </div>
   );
 }

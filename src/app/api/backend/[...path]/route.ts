@@ -16,8 +16,6 @@ const FORWARD_REQUEST_HEADERS = [
   "cookie",
   "origin",
   "x-sos-csrf",
-  // Client address as set by the hosting platform (per-visitor rate limits, e.g. the project assistant)
-  "x-forwarded-for",
   // GitHub webhooks (signature is verified by the backend against the raw body)
   "x-github-event",
   "x-github-delivery",
@@ -25,6 +23,23 @@ const FORWARD_REQUEST_HEADERS = [
 ];
 const FORWARD_RESPONSE_HEADERS = ["content-type", "location", "cache-control", "retry-after"];
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
+/**
+ * Shared secret proving to the backend that a request came through this proxy (server-only env var,
+ * same value as the backend's PROXY_SHARED_SECRET). With it set, the backend refuses direct requests
+ * and takes the visitor address only from X-SOS-Client-IP below.
+ */
+const PROXY_SHARED_SECRET = process.env.PROXY_SHARED_SECRET ?? "";
+
+/**
+ * Visitor address as reported by the hosting platform. Vercel sets x-real-ip and overwrites
+ * x-forwarded-for with the real client address, so neither can be chosen by the visitor there.
+ */
+function clientIp(request: NextRequest): string | null {
+  const real = request.headers.get("x-real-ip")?.trim();
+  if (real) return real;
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  return forwarded || null;
+}
 
 async function proxy(request: NextRequest, ctx: { params: Promise<{ path: string[] }> }): Promise<Response> {
   const { path } = await ctx.params;
@@ -37,6 +52,14 @@ async function proxy(request: NextRequest, ctx: { params: Promise<{ path: string
   for (const name of FORWARD_REQUEST_HEADERS) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
+  }
+  const ip = clientIp(request);
+  if (PROXY_SHARED_SECRET) {
+    headers.set("x-sos-proxy-secret", PROXY_SHARED_SECRET);
+    if (ip) headers.set("x-sos-client-ip", ip);
+  } else if (ip) {
+    // Without a secret the backend falls back to X-Forwarded-For (local development).
+    headers.set("x-forwarded-for", ip);
   }
 
   let body: ArrayBuffer | undefined;

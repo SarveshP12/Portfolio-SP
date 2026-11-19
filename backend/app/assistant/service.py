@@ -19,6 +19,7 @@ import json
 import math
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -229,7 +230,16 @@ def rank(passages: list[Passage], question: str, limit: int) -> list[tuple[Passa
     return [(p, s) for p, s in scored if s >= MIN_SCORE][:limit]
 
 
-def answer(db: Session, settings: Settings, slug: str, question: str, provider: LLMProvider | None) -> dict[str, Any]:
+def answer(
+    db: Session,
+    settings: Settings,
+    slug: str,
+    question: str,
+    provider: LLMProvider | None,
+    model_budget: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """Answer from approved passages. ``model_budget`` is asked right before a model call; when it
+    returns False the call is skipped and the extractive answer is returned instead (cost cap)."""
     passages, sources = build_corpus(db, slug)
     if not passages:
         return {
@@ -253,7 +263,7 @@ def answer(db: Session, settings: Settings, slug: str, question: str, provider: 
         }
 
     by_id = {p.id: p for p, _ in top}
-    if provider is not None:
+    if provider is not None and (model_budget is None or model_budget()):
         prompt = json.dumps(
             {
                 "question": question[:500],
