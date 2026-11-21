@@ -1028,3 +1028,51 @@ class ProgressApprovalRecord(Base):
     note: Mapped[str | None] = mapped_column(Text)
     actor: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = _ts(default=True)
+
+
+WRITING_PLATFORMS = ("linkedin", "medium")
+WRITING_CATEGORIES = ("ai", "ml", "cv", "software", "research", "personal")
+
+
+class WritingEntry(Base):
+    """A post published on LinkedIn or Medium, entered in the admin (migration 0007). Links and card text only."""
+
+    __tablename__ = "writing_entries"
+    __table_args__ = (
+        CheckConstraint(_in("platform", WRITING_PLATFORMS), name="writing_entries_platform_check"),
+        CheckConstraint("url LIKE 'https://%' AND length(url) <= 500", name="writing_entries_url_check"),
+        CheckConstraint("length(title) BETWEEN 1 AND 200", name="writing_entries_title_check"),
+        CheckConstraint("length(excerpt) <= 600", name="writing_entries_excerpt_check"),
+        CheckConstraint(_in("category", WRITING_CATEGORIES), name="writing_entries_category_check"),
+        CheckConstraint(
+            "cover_image_url IS NULL OR (cover_image_url LIKE 'https://%' AND length(cover_image_url) <= 1000)",
+            name="writing_entries_cover_check",
+        ),
+        CheckConstraint(
+            "reading_minutes IS NULL OR reading_minutes BETWEEN 1 AND 120", name="writing_entries_reading_check"
+        ),
+        UniqueConstraint("url", name="writing_entries_url_key"),
+        Index("writing_entries_public_idx", "is_visible", "published_on"),
+    )
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
+    platform: Mapped[str] = mapped_column(Text, nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    excerpt: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default=text("''"))
+    category: Mapped[str] = mapped_column(Text, nullable=False)
+    tags: Mapped[list[str]] = mapped_column(JSONType, nullable=False, default=list)
+    published_on: Mapped[date] = mapped_column(Date, nullable=False)
+    cover_image_url: Mapped[str | None] = mapped_column(Text)
+    reading_minutes: Mapped[int | None] = mapped_column(Integer)
+    featured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
+    is_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("TRUE"))
+    created_by_github_user_id: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = _ts(default=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )

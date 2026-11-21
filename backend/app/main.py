@@ -14,7 +14,19 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.api import activity, assistant, auth, documentation, graph, jobs, progress, public, repositories, webhooks
+from app.api import (
+    activity,
+    assistant,
+    auth,
+    documentation,
+    graph,
+    jobs,
+    progress,
+    public,
+    repositories,
+    webhooks,
+    writing,
+)
 from app.config import get_settings
 from app.db import get_engine, get_sessionmaker
 from app.jobs.handlers import reconcile_orphans
@@ -72,6 +84,8 @@ def create_app() -> FastAPI:
     app.include_router(progress.router)
     app.include_router(progress.public_router)
     app.include_router(assistant.router)
+    app.include_router(writing.router)
+    app.include_router(writing.public_router)
 
     @app.get("/health", tags=["health"])
     def health() -> dict:

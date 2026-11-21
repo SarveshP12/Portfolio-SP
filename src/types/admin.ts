@@ -202,3 +202,23 @@ export interface WebhookDelivery {
   failed: boolean;
   received_at: string | null;
 }
+
+/** A LinkedIn / Medium post entered in /admin/writing (backend `writing_entries`). */
+export interface WritingEntry {
+  id: number;
+  platform: "linkedin" | "medium";
+  url: string;
+  title: string;
+  excerpt: string;
+  category: "ai" | "ml" | "cv" | "software" | "research" | "personal";
+  tags: string[];
+  published_on: string;
+  cover_image_url: string | null;
+  reading_minutes: number | null;
+  featured: boolean;
+  is_visible: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export type WritingEntryInput = Omit<WritingEntry, "id" | "created_at" | "updated_at">;

@@ -27,6 +27,9 @@ os.environ["JOBS_EXECUTION"] = "inline"
 os.environ["LOG_FORMAT"] = "text"
 os.environ["SCAN_MAX_FILE_BYTES"] = "4096"
 
+# Register every table on Base.metadata before the first create_all. Without this the first test of a
+# run got an empty SQLite schema whenever it was not preceded by an import of app.main.
+import app.models  # noqa: E402, F401
 from app.config import get_settings  # noqa: E402
 from app.db import Base, get_engine  # noqa: E402
 from app.github import client as gh_client  # noqa: E402

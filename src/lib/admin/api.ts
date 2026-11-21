@@ -10,6 +10,8 @@ import type {
   RepositoryDetail,
   Scan,
   TreeListing,
+  WritingEntry,
+  WritingEntryInput,
 } from "@/types/admin";
 import type { DocSection, DocVersionSummary } from "@/types/documentation";
 import type { WebhookDelivery } from "@/types/admin";
@@ -81,7 +83,19 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const detail = data && typeof data.detail === "string" ? data.detail : `Request failed (${res.status}).`;
+    const detail =
+      data && typeof data.detail === "string"
+        ? data.detail
+        : data && Array.isArray(data.detail) && data.detail.length > 0
+          ? // FastAPI validation errors: [{ loc, msg }, …]
+            data.detail
+              .map((d: { loc?: unknown[]; msg?: unknown }) => {
+                const field = Array.isArray(d.loc) ? d.loc.filter((p) => p !== "body").join(".") : "";
+                const msg = typeof d.msg === "string" ? d.msg.replace(/^Value error, /, "") : "invalid";
+                return field ? `${field}: ${msg}` : msg;
+              })
+              .join("; ")
+          : `Request failed (${res.status}).`;
     throw new ApiError(res.status, detail);
   }
   return data as T;
@@ -178,6 +192,12 @@ export const adminApi = {
       approvals: ApprovalRecord[];
       assessments: { id: number; suggested_status: ProgressStatus; confidence: string; commit_sha: string | null; trigger: string; affected_by: string[]; created_at: string | null }[];
     }>(`/features/${id}/history`),
+  writingEntries: () => request<{ entries: WritingEntry[] }>("/writing"),
+  createWritingEntry: (body: WritingEntryInput) =>
+    request<{ entry: WritingEntry }>("/writing", { method: "POST", body: JSON.stringify(body) }),
+  updateWritingEntry: (id: number, body: Partial<WritingEntryInput>) =>
+    request<{ entry: WritingEntry }>(`/writing/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteWritingEntry: (id: number) => request<void>(`/writing/${id}`, { method: "DELETE" }),
   job: (id: number) => request<{ job: { id: number; status: string; error: string | null } }>(`/jobs/${id}`),
 };
 

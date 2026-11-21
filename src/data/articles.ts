@@ -1,5 +1,7 @@
 import type { Article, ArticleCategory, ArticlePlatform } from "@/types/content";
 import { fetchMediumArticles } from "@/lib/feeds/medium";
+import { fetchSiteWriting } from "@/lib/feeds/site-writing";
+import { dedupeByUrl } from "@/lib/feeds/writing-entries";
 
 /**
  * Writing & Insights — the single source for the homepage section and /articles.
@@ -8,8 +10,9 @@ import { fetchMediumArticles } from "@/lib/feeds/medium";
  *   MEDIUM_USERNAME env var). New stories are picked up from Medium's public
  *   RSS feed within an hour of publishing; nothing else to do.
  *
- * LINKEDIN — manual (LinkedIn offers no public feed, and scraping it breaks
- *   their terms). After posting, add one entry to `articles` below:
+ * LINKEDIN — add each post in the admin at /admin/writing (LinkedIn offers no
+ *   public feed, and scraping it breaks their terms). It is on the site within
+ *   about a minute. Alternatively, add an entry to `articles` below:
  *     {
  *       id: "li-2026-11-agentic-rag", slug: "li-2026-11-agentic-rag",
  *       title: "…", excerpt: "First line or two of the post",
@@ -102,13 +105,16 @@ export function visibleArticles(list: Article[] = articles): Article[] {
 }
 
 /**
- * Hand-maintained entries + the live Medium feed (server only, ISR-cached).
- * A hand-written entry wins over a feed item with the same URL, so you can
- * override a Medium story's topic, excerpt or `featured` flag.
+ * Everything the site shows (server only, cached): posts added in /admin/writing,
+ * the hand-written entries above, and the live Medium feed. When two share a
+ * link the earlier source wins, so an admin entry can override a Medium story's
+ * topic, excerpt or `featured` flag.
  */
 export async function getArticles(): Promise<Article[]> {
   const { mediumUsername, fallbackTopic, revalidateSeconds } = writingSources;
-  const feed = mediumUsername ? await fetchMediumArticles(mediumUsername, { fallbackTopic, revalidateSeconds }) : [];
-  const manualUrls = new Set(articles.map((a) => a.externalUrl).filter(Boolean));
-  return visibleArticles([...articles, ...feed.filter((a) => !manualUrls.has(a.externalUrl))]);
+  const [site, feed] = await Promise.all([
+    fetchSiteWriting(),
+    mediumUsername ? fetchMediumArticles(mediumUsername, { fallbackTopic, revalidateSeconds }) : Promise.resolve([]),
+  ]);
+  return visibleArticles(dedupeByUrl([...site, ...articles, ...feed]));
 }

@@ -121,6 +121,19 @@ def main() -> None:
         c.post(f"/projects/{slug}/assess", headers=csrf)
         c.post(f"/features/{ids[0]}/accept", json={"note": "Verified in review."}, headers=csrf)
         c.post(f"/features/{ids[2]}/status", json={"status": "planned", "note": "Not started."}, headers=csrf)
+        # Writing: one visible LinkedIn post (rendered by the built site) and one hidden (must never appear).
+        for title, visible in [("E2E seeded LinkedIn post", True), ("E2E hidden LinkedIn post", False)]:
+            entry = {
+                "platform": "linkedin",
+                "url": f"https://www.linkedin.com/posts/e2e-{'visible' if visible else 'hidden'}-activity-1",
+                "title": title,
+                "excerpt": "Seeded by the browser-test backend.",
+                "category": "software",
+                "tags": ["testing"],
+                "published_on": "2026-01-15",
+                "is_visible": visible,
+            }
+            assert c.post("/writing", json=entry, headers=csrf).status_code == 201
     (out / "state.json").write_text(
         json.dumps(
             {"cookie": cookie, "repository_id": repo_id, "project_slug": f"github-{repo_id}", "case_study_slug": slug}

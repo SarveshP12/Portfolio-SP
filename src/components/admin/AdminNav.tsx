@@ -8,6 +8,7 @@ const LINKS = [
   { href: "/admin", label: "Repositories" },
   { href: "/admin/activity", label: "Activity" },
   { href: "/admin/progress", label: "Progress" },
+  { href: "/admin/writing", label: "Writing" },
 ];
 
 export function AdminNav() {

@@ -88,4 +88,40 @@ test.describe("admin console", () => {
     }
     expectClean(problems);
   });
+
+  test("writing: list posts and add a LinkedIn post", async ({ page, problems, signIn }, info) => {
+    await signIn();
+    await page.goto("/admin/writing");
+    const nav = page.getByRole("navigation", { name: "Admin sections" });
+    await expect(nav.getByRole("link", { name: "Writing" })).toHaveAttribute("aria-current", "page");
+    const list = page.getByRole("list", { name: "Writing entries" });
+    await expect(list.getByText("E2E seeded LinkedIn post", { exact: true })).toBeVisible();
+    await expect(list.getByText("Hidden", { exact: true })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, "admin-writing", info.project.name);
+
+    if (info.project.name === "desktop") {
+      const form = page.getByRole("form", { name: "Add a post" });
+      // Wrong host: the backend refuses it and the reason is shown.
+      await form.getByLabel(/Post link/).fill("https://example.com/posts/not-linkedin");
+      await form.getByLabel(/^Title/).fill("Browser-test post");
+      await form.getByRole("button", { name: "Add post" }).click();
+      await expect(page.getByRole("alert").filter({ hasText: "Not saved" })).toContainText("Not a LinkedIn link");
+
+      await form.getByLabel(/Post link/).fill("https://www.linkedin.com/posts/e2e-browser-activity-2?utm_source=share");
+      await form.getByLabel(/Opening lines/).fill("Added through the admin form.");
+      await form.getByLabel("Topic").selectOption("software");
+      await form.getByRole("button", { name: "Add post" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Added “Browser-test post”" })).toBeVisible();
+      await expect(list.getByText("Browser-test post", { exact: true })).toBeVisible();
+
+      const pub = (await (await page.request.get("/api/backend/public/writing")).json()) as {
+        entries: { title: string; url: string }[];
+      };
+      const added = pub.entries.find((e) => e.title === "Browser-test post");
+      expect(added?.url, "tracking query is dropped").toBe("https://www.linkedin.com/posts/e2e-browser-activity-2");
+      expect(pub.entries.map((e) => e.title)).not.toContain("E2E hidden LinkedIn post");
+    }
+    expectClean(problems, [/422 \(Unprocessable/]);
+  });
 });

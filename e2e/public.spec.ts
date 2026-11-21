@@ -18,6 +18,19 @@ test.describe("public site", () => {
     expectClean(problems);
   });
 
+  test("writing archive shows posts added in the admin, never hidden ones", async ({ page, problems }, info) => {
+    await page.goto("/articles");
+    const seeded = page.getByRole("link", { name: /E2E seeded LinkedIn post/ }).first();
+    await expect(seeded).toBeVisible();
+    await expect(seeded).toHaveAttribute("href", "https://www.linkedin.com/posts/e2e-visible-activity-1");
+    await expect(page.getByText("E2E hidden LinkedIn post")).toHaveCount(0);
+    // A real post exists, so the draft placeholders are gone.
+    await expect(page.getByText(/draft placeholder/i)).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+    await shot(page, "articles", info.project.name);
+    expectClean(problems);
+  });
+
   test("projects index links to detail pages", async ({ page, problems }, info) => {
     await page.goto("/projects");
     await expect(page.locator("h1").first()).toBeVisible();

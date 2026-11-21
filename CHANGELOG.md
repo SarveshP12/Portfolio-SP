@@ -5,9 +5,12 @@ Notable changes. Newest first. Format loosely follows *Keep a Changelog*.
 ## Unreleased
 
 ### Added
+- `/admin/writing`: add, edit, hide and delete LinkedIn posts (and Medium stories) shown in the Writing section. A post is on the site within about a minute, with no deploy. Backed by the new `writing_entries` table (migration 0007, ADR-006), admin routes under `/writing` (admin role + CSRF) and `GET /public/writing` (visible entries, allowlisted fields). Links must be https on LinkedIn or Medium hosts; tracking parameters are dropped; the same link is listed once.
 - Writing section and `/articles` now show real Medium stories from medium.com/@sarvesh.2005.1201 (public RSS, refreshed hourly). The draft placeholders are gone now that a published story exists. Medium tags about community service or volunteering now file under Personal Insights instead of the AI fallback. With a single article, the homepage lead card spans the full width.
 
 ### Fixed
+- Admin console errors from validation failures now show the reason (e.g. "url: Not a LinkedIn link.") instead of "Request failed (422)".
+- Backend tests: the first test of a run got an empty SQLite schema because models were registered after the schema was created; `conftest.py` now imports `app.models` first (`pytest tests/test_public.py` failed alone before the fix).
 - Medium feed: a handle with surrounding spaces (e.g. `" @ "`) requested `/feed/@%40` instead of being treated as empty. Regression test: `returns [] on HTTP errors, network errors, and empty handles` in `tests/unit/medium-feed.test.mjs`.
 
 ### Fixed
