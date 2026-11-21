@@ -20,6 +20,8 @@ export async function fetchSiteWriting(): Promise<Article[]> {
     const res = await fetch(backendUrl("/public/writing"), {
       headers: { accept: "application/json", ...backendHeaders() },
       next: { revalidate: REVALIDATE_SECONDS, tags: ["site-writing"] },
+      // A sleeping free-tier backend takes 30–60 s to wake; never hold the page for it.
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return [];
     const data = (await res.json()) as { entries?: unknown };
