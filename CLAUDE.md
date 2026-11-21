@@ -82,7 +82,7 @@ This file holds the permanent rules. Details live in `docs/`; do not copy them h
 
 ```bash
 # frontend (repo root)
-npm run typecheck && npm run lint && npm run build
+npm run typecheck && npm run lint && npm run test:unit && npm run build
 npm run test:e2e                      # Playwright; starts its own seeded backend
 
 # backend (backend/, venv active)

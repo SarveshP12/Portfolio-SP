@@ -241,7 +241,13 @@ export function WritingExplorer({
       <div className="lg:flex lg:h-full lg:min-h-0 lg:flex-col">
         {controls}
         {lead ? (
-          <div className="mt-4 grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+          <div
+            className={cn(
+              "mt-4 grid gap-4 lg:min-h-0 lg:flex-1",
+              // With nothing to list beside it, the lead card takes the full width.
+              list.length > 0 ? "lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]" : "lg:grid-rows-[minmax(0,1fr)_auto]",
+            )}
+          >
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={lead.id}

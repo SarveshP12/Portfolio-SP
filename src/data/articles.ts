@@ -4,7 +4,7 @@ import { fetchMediumArticles } from "@/lib/feeds/medium";
 /**
  * Writing & Insights — the single source for the homepage section and /articles.
  *
- * MEDIUM — automatic. Set `writingSources.mediumUsername` (or the
+ * MEDIUM — automatic, from `writingSources.mediumUsername` (or the
  *   MEDIUM_USERNAME env var). New stories are picked up from Medium's public
  *   RSS feed within an hour of publishing; nothing else to do.
  *
@@ -25,8 +25,11 @@ import { fetchMediumArticles } from "@/lib/feeds/medium";
  */
 
 export const writingSources = {
-  /** Medium handle without "@", e.g. "sarveshpatil". `null` = Medium sync off. */
-  mediumUsername: (process.env.MEDIUM_USERNAME || null) as string | null,
+  /**
+   * Medium handle without "@" (https://medium.com/@sarvesh.2005.1201).
+   * MEDIUM_USERNAME overrides it; set that to an empty string to turn sync off.
+   */
+  mediumUsername: (process.env.MEDIUM_USERNAME ?? "sarvesh.2005.1201") || null,
   /** Topic used when a Medium story's tags don't match any site topic. */
   fallbackTopic: "ai" as ArticleCategory,
   /** How often (seconds) the feed is re-checked. */

@@ -65,7 +65,7 @@ const TOPIC_RULES: [ArticleCategory, RegExp][] = [
   ["ml", /machine-learning|^ml$|data-science|xgboost|scikit|predictive|deep-learning|neural/],
   ["ai", /artificial-intelligence|^ai$|llm|genai|generative|rag|gpt|gemini|agent/],
   ["software", /programming|software|backend|frontend|python|java|web-dev|devops|api|engineering|coding/],
-  ["personal", /career|life|personal|learning|productivity|student|journey|reflection/],
+  ["personal", /career|life|personal|learning|productivity|student|journey|reflection|community|volunteer|^ngos?(-|$)|nonprofit|social-impact/],
 ];
 
 function topicOf(tags: string[], fallback: ArticleCategory): ArticleCategory {
@@ -77,7 +77,7 @@ export async function fetchMediumArticles(
   username: string,
   { revalidateSeconds = 3600, fallbackTopic = "ai" as ArticleCategory } = {},
 ): Promise<Article[]> {
-  const handle = username.replace(/^@/, "").trim();
+  const handle = username.trim().replace(/^@/, "").trim();
   if (!handle) return [];
   try {
     const res = await fetch(`https://medium.com/feed/@${encodeURIComponent(handle)}`, {

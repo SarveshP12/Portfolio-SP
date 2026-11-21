@@ -4,6 +4,12 @@ Notable changes. Newest first. Format loosely follows *Keep a Changelog*.
 
 ## Unreleased
 
+### Added
+- Writing section and `/articles` now show real Medium stories from medium.com/@sarvesh.2005.1201 (public RSS, refreshed hourly). The draft placeholders are gone now that a published story exists. Medium tags about community service or volunteering now file under Personal Insights instead of the AI fallback. With a single article, the homepage lead card spans the full width.
+
+### Fixed
+- Medium feed: a handle with surrounding spaces (e.g. `" @ "`) requested `/feed/@%40` instead of being treated as empty. Regression test: `returns [] on HTTP errors, network errors, and empty handles` in `tests/unit/medium-feed.test.mjs`.
+
 ### Fixed
 - With `PROXY_SHARED_SECRET` set, the homepage activity, repository list, published documentation and project progress fell back to sample data or nothing: their server-side fetches did not send the secret and the API refused them. They now go through `src/lib/backend.ts`, which adds it. Playwright now runs with the secret on (regression: `case study shows only approved progress` fails without the fix).
 
