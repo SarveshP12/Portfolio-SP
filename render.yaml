@@ -36,7 +36,7 @@ services:
         value: json
       - key: GITHUB_PROFILE_SYNC_INTERVAL_MINUTES # the scheduler only runs in a worker; the daily workflow refreshes
         value: "0"
-      - key: APP_URL # your Vercel site, e.g. https://sarvesh-os.vercel.app (no trailing slash)
+      - key: APP_URL # your Vercel site, e.g. https://portfolio-sp.vercel.app (no trailing slash)
         sync: false
       - key: DATABASE_URL # Supabase connection string (pooler, sslmode=require)
         sync: false
