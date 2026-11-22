@@ -248,3 +248,32 @@ def test_expiring_token_is_refreshed(client, github):
         db.commit()
     assert client.get("/github/repositories").status_code == 200
     assert github.token_counter == 2  # code exchange + refresh
+
+
+def test_concurrent_refresh_reuses_the_winners_token(client, github):
+    """Regression: two daily-sync workers refreshing at once. The second used the already-rotated refresh token,
+    got bad_refresh_token and set the integration to `error`, which then failed the profile job."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.config import get_settings
+    from app.security.crypto import get_cipher
+    from app.services import integrations
+
+    github.issue_expiring_tokens = True
+    sign_in(client, github)
+    with get_sessionmaker()() as db:
+        integ = db.scalar(select(GitHubIntegration))
+        integ.token_expires_at = datetime.now(UTC) - timedelta(minutes=1)
+        db.commit()
+
+    settings, cipher = get_settings(), get_cipher()
+    with get_sessionmaker()() as late, get_sessionmaker()() as early:
+        stale = late.scalar(select(GitHubIntegration))  # loaded before the other worker refreshes
+        assert integrations.access_token(early, settings, cipher, early.scalar(select(GitHubIntegration))) == (
+            "ghu_token2"
+        )
+        assert integrations.access_token(late, settings, cipher, stale) == "ghu_token2"
+    assert github.token_counter == 2  # code exchange + exactly one refresh
+    with get_sessionmaker()() as db:
+        integ = db.scalar(select(GitHubIntegration))
+        assert integ.status == "active" and integ.last_error is None

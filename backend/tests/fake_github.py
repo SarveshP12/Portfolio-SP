@@ -162,6 +162,7 @@ class FakeGitHub:
         self.revoked_tokens: list[str] = []
         self.token_counter = 0
         self.issue_expiring_tokens = False
+        self.used_refresh_tokens: set[str] = set()
         self.fail_repo_lookup = False
         self.public_repo = False
         # GraphQL user.contributionsCollection served at POST /graphql (None = user not found).
@@ -296,6 +297,12 @@ class FakeGitHub:
         if host == "github.com" and path == "/login/oauth/access_token":
             form = parse_qs(request.content.decode())
             assert form["client_secret"] == ["test-client-secret"]
+            if form.get("grant_type") == ["refresh_token"]:
+                # Like GitHub: a refresh token works once, then it is rotated out.
+                used = form["refresh_token"][0]
+                if used in self.used_refresh_tokens:
+                    return httpx.Response(200, json={"error": "bad_refresh_token"})
+                self.used_refresh_tokens.add(used)
             self.token_counter += 1
             body: dict[str, Any] = {
                 "access_token": f"ghu_token{self.token_counter}",
