@@ -56,6 +56,26 @@ def enqueue_daily(created_by: str = "system:cron") -> list[int]:
     return queued
 
 
+def unavailable_reason() -> str | None:
+    """Why the profile cannot be refreshed, or None when it can.
+
+    Without an active admin integration (or GITHUB_PROFILE_LOGIN) enqueue_daily silently queues nothing, so the
+    run would pass while the homepage goes stale. Reports the admin integrations' statuses, never tokens or errors.
+    """
+    settings = get_settings()
+    with get_sessionmaker()() as db:
+        if profile_login(db, settings) is not None:
+            return None
+        statuses = db.scalars(
+            select(GitHubIntegration.status).where(
+                GitHubIntegration.github_user_id.in_(settings.admin_github_user_ids or [-1])
+            )
+        ).all()
+    if statuses:
+        return f"no active admin GitHub integration (status: {', '.join(statuses)}): reconnect GitHub in the admin"
+    return "no admin GitHub integration and no GITHUB_PROFILE_LOGIN: connect GitHub in the admin"
+
+
 def main() -> int:
     configure_logging()
     queued = enqueue_daily()
@@ -65,6 +85,10 @@ def main() -> int:
         failed = [j.id for j in db.scalars(select(Job).where(Job.id.in_(queued or [-1]))) if j.status == "failed"]
     if failed:
         log.error("daily sync jobs failed", extra={"status": ",".join(map(str, failed))})
+        return 1
+    reason = unavailable_reason()
+    if reason is not None:
+        log.error("daily sync could not refresh the profile", extra={"status": reason})
         return 1
     return 0
 
