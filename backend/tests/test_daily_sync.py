@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from app import daily_sync
 from app.api.activity import MAX_PUBLIC_EVENTS
 from app.db import get_sessionmaker
-from app.models import GitHubActivity, GitHubProfileContributions, GitHubRepository, Job
+from app.models import GitHubActivity, GitHubIntegration, GitHubProfileContributions, GitHubRepository, Job
 from tests.conftest import CSRF, sign_in
 from tests.fake_github import REPO_ID
 from tests.test_profile_contributions import _collection
@@ -57,6 +57,33 @@ def test_daily_sync_reports_failure(client, github):
 
 def test_daily_sync_without_admin_does_nothing(client, github):
     assert daily_sync.enqueue_daily() == []
+
+
+def test_daily_sync_fails_without_a_profile_to_refresh(client, github):
+    # Nothing connected: the run must not pass silently, or a stale homepage goes unnoticed.
+    assert "connect GitHub in the admin" in (daily_sync.unavailable_reason() or "")
+    assert daily_sync.main() == 1
+
+
+def test_daily_sync_fails_when_the_integration_is_in_error(client, github):
+    # Regression: after a failed token refresh the integration sat in "error", every run queued 0 jobs
+    # and exited 0, and the homepage stayed on the last good snapshot for days.
+    _import(client, github)
+    with get_sessionmaker()() as db:
+        db.query(Job).delete()
+        integration = db.scalars(select(GitHubIntegration)).one()
+        integration.status = "error"
+        db.commit()
+    assert daily_sync.enqueue_daily() == []
+    assert daily_sync.unavailable_reason() == (
+        "no active admin GitHub integration (status: error): reconnect GitHub in the admin"
+    )
+    assert daily_sync.main() == 1
+
+
+def test_daily_sync_reason_is_none_when_connected(client, github):
+    _import(client, github)
+    assert daily_sync.unavailable_reason() is None
 
 
 def test_homepage_shows_seven_events_and_every_shown_repository(client, github):

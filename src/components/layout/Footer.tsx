@@ -33,9 +33,8 @@ export function Footer() {
       <Container className="py-10 lg:py-0">
         <div className="grid gap-8 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:items-center lg:gap-12">
           <div>
-            <Link href="/#home" aria-label="SARVESH.OS — home" className="font-display text-[1.0625rem] font-semibold tracking-[0.08em] text-foreground">
-              SARVESH<span className="text-accent">.</span>
-              <span className="text-accent-secondary">OS</span>
+            <Link href="/#home" aria-label={`${profile.wordmark} — home`} className="font-display text-[1.0625rem] font-semibold tracking-[0.08em] text-foreground">
+              {profile.wordmark}
             </Link>
             <p className="mt-1.5 max-w-[17rem] text-xs leading-relaxed text-foreground-secondary">{profile.tagline}</p>
           </div>

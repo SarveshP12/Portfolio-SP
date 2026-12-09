@@ -1,4 +1,4 @@
-# SARVESH.OS
+# SARVESH PATIL
 
 Personal engineering platform of Sarvesh Patil, Applied AI Engineer. It combines a public portfolio with a private project-intelligence system. Project claims on the site are meant to trace back to evidence: code, tests, CI results, or a human approval.
 

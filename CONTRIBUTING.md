@@ -1,6 +1,6 @@
 # Contributing
 
-SARVESH.OS is a personal project; this describes the workflow every change follows, whether made by hand or by Claude Code.
+SARVESH PATIL is a personal project; this describes the workflow every change follows, whether made by hand or by Claude Code.
 
 1. **Context:** read [CLAUDE.md](CLAUDE.md), [docs/README.md](docs/README.md), the relevant feature doc, [PROJECT_STATUS](docs/PROJECT_STATUS.md) and [TASK_TRACKER](docs/TASK_TRACKER.md).
 2. **Inspect:** the code and tests you will touch. Note what exists and what is missing.

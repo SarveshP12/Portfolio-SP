@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* ==========================================================================
-   SARVESH.OS — design tokens
+   SARVESH PATIL — design tokens
    All brand colours live here. Components reference them through Tailwind
    utilities (bg-surface, text-accent-secondary, bg-spec-vision, …) or
    var(--token). Do not hard-code hex values in components.

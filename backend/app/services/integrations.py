@@ -66,13 +66,32 @@ def record_error(db: Session, integration: GitHubIntegration, message: str, *, s
     db.commit()
 
 
-def access_token(db: Session, settings: Settings, cipher: TokenCipher, integration: GitHubIntegration) -> str:
-    """Return a valid access token, refreshing an expiring GitHub App token."""
+def _needs_refresh(integration: GitHubIntegration) -> bool:
+    expires = _aware(integration.token_expires_at)
+    return expires is not None and expires - REFRESH_MARGIN <= datetime.now(UTC)
+
+
+def _require_connected(integration: GitHubIntegration) -> bytes:
     if integration.status == "disconnected" or not integration.access_token_encrypted:
         raise IntegrationUnavailable("GitHub is not connected.")
-    expires = _aware(integration.token_expires_at)
-    if expires is None or expires - REFRESH_MARGIN > datetime.now(UTC):
-        return cipher.decrypt(integration.access_token_encrypted)
+    return integration.access_token_encrypted
+
+
+def access_token(db: Session, settings: Settings, cipher: TokenCipher, integration: GitHubIntegration) -> str:
+    """Return a valid access token, refreshing an expiring GitHub App token."""
+    encrypted = _require_connected(integration)
+    if not _needs_refresh(integration):
+        return cipher.decrypt(encrypted)
+
+    # GitHub refresh tokens are single-use. Two workers (or the worker and the API) refreshing at once would
+    # both send the same refresh token; the loser gets bad_refresh_token and would mark the integration as
+    # errored even though the winner stored fresh tokens. Lock the row (Postgres; a no-op on SQLite) and
+    # re-read it: whoever waited sees the refreshed token and uses it.
+    db.refresh(integration, with_for_update=True)
+    encrypted = _require_connected(integration)
+    if not _needs_refresh(integration):
+        db.commit()  # release the lock
+        return cipher.decrypt(encrypted)
 
     refresh_expires = _aware(integration.refresh_token_expires_at)
     if not integration.refresh_token_encrypted or (refresh_expires and refresh_expires <= datetime.now(UTC)):

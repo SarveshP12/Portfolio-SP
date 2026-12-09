@@ -2,7 +2,7 @@
   "name": "sarvesh-os",
   "version": "0.1.0",
   "private": true,
-  "description": "SARVESH.OS — personal portfolio of Sarvesh Patil, Applied AI Engineer.",
+  "description": "SARVESH PATIL — personal portfolio of Sarvesh Patil, Applied AI Engineer.",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

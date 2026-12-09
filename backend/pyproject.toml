@@ -1,7 +1,7 @@
 [project]
 name = "sarvesh-os-backend"
 version = "0.1.0"
-description = "SARVESH.OS backend — GitHub integration and repository intelligence (modular monolith)."
+description = "SARVESH PATIL backend — GitHub integration and repository intelligence (modular monolith)."
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",
