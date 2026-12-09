@@ -51,7 +51,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     is_prod = settings.environment == "production"
     app = FastAPI(
-        title="SARVESH.OS backend",
+        title="SARVESH PATIL backend",
         version="0.1.0",
         lifespan=lifespan,
         docs_url=None if is_prod else "/docs",

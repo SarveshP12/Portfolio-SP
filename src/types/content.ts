@@ -1,5 +1,5 @@
 /**
- * Content models for SARVESH.OS.
+ * Content models for SARVESH PATIL.
  *
  * UI components only consume these types; the data itself lives in
  * `src/data/*`. Keeping this boundary means a later CMS, database or

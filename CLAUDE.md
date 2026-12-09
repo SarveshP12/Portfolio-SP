@@ -1,6 +1,6 @@
-# CLAUDE.md — SARVESH.OS engineering rules
+# CLAUDE.md — SARVESH PATIL engineering rules
 
-SARVESH.OS is Sarvesh Patil's personal engineering platform: a public portfolio plus a private
+SARVESH PATIL is Sarvesh Patil's personal engineering platform: a public portfolio plus a private
 project-intelligence system (GitHub integration, static repository analysis, knowledge graph,
 evidence-backed documentation, progress assessment, engineering activity, project assistant).
 This file holds the permanent rules. Details live in `docs/`; do not copy them here.

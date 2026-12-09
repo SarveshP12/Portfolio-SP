@@ -1,4 +1,4 @@
-# SARVESH.OS backend
+# SARVESH PATIL backend
 
 FastAPI modular monolith plus a background worker: GitHub integration, repository intelligence, documentation, activity, progress and the project assistant. Data lives in PostgreSQL (Supabase).
 

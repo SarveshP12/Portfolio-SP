@@ -1,6 +1,6 @@
 """Whole-profile GitHub contribution calendar.
 
-The repository-level activity sync only sees repositories imported into SARVESH.OS. This module reads
+The repository-level activity sync only sees repositories imported into SARVESH PATIL. This module reads
 the same calendar GitHub shows on the profile page, through the official GraphQL API
 (`user.contributionsCollection`), and stores a snapshot per login in `github_profile_contributions`.
 

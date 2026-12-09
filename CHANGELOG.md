@@ -4,6 +4,9 @@ Notable changes. Newest first. Format loosely follows *Keep a Changelog*.
 
 ## Unreleased
 
+### Changed
+- The site and project are now named SARVESH PATIL instead of SARVESH.OS. The footer wordmark reads from `profile.wordmark`, the same as the header.
+
 ### Added
 - `/admin/writing`: add, edit, hide and delete LinkedIn posts (and Medium stories) shown in the Writing section. A post is on the site within about a minute, with no deploy. Backed by the new `writing_entries` table (migration 0007, ADR-006), admin routes under `/writing` (admin role + CSRF) and `GET /public/writing` (visible entries, allowlisted fields). Links must be https on LinkedIn or Medium hosts; tracking parameters are dropped; the same link is listed once.
 - Writing section and `/articles` now show real Medium stories from medium.com/@sarvesh.2005.1201 (public RSS, refreshed hourly). The draft placeholders are gone now that a published story exists. Medium tags about community service or volunteering now file under Personal Insights instead of the AI fallback. With a single article, the homepage lead card spans the full width.
@@ -33,7 +36,7 @@ Notable changes. Newest first. Format loosely follows *Keep a Changelog*.
 ### Added
 - Free hosting: `render.yaml` now defines one free Render web service that runs jobs in-process and migrates at start-up; the paid worker is removed. A scheduled GitHub Actions workflow (`daily-sync.yml`) does the daily refresh and drains queued jobs.
 - Homepage activity: recent activity shows the latest 7 events; selected repositories shows every portfolio-visible public repository (up to 12) instead of 3.
-- Whole GitHub profile contribution calendar on the homepage, refreshed daily by a scheduled GitHub Actions workflow (`python -m app.daily_sync`, 00:30 UTC; `.github/workflows/daily-sync.yml`) and by a worker, when one runs, every `GITHUB_PROFILE_SYNC_INTERVAL_MINUTES` (default 1440) through GitHub's GraphQL API. Includes work in repositories not imported into SARVESH.OS. Admin: `GET /activity/profile`, `POST /activity/profile/sync`. Migration `0006_github_profile_contributions.sql`.
+- Whole GitHub profile contribution calendar on the homepage, refreshed daily by a scheduled GitHub Actions workflow (`python -m app.daily_sync`, 00:30 UTC; `.github/workflows/daily-sync.yml`) and by a worker, when one runs, every `GITHUB_PROFILE_SYNC_INTERVAL_MINUTES` (default 1440) through GitHub's GraphQL API. Includes work in repositories not imported into SARVESH PATIL. Admin: `GET /activity/profile`, `POST /activity/profile/sync`. Migration `0006_github_profile_contributions.sql`.
 - Homepage activity shows public and private contributions separately: badge, contributions stat ("N public · M private"), heatmap footer and per-day tooltip. Private work stays anonymous counts only (no names, messages or links). `render.yaml` now enables `PUBLIC_INCLUDE_PRIVATE_CONTRIBUTIONS`.
 - `GET /webhooks/deliveries` and a *Recent deliveries* panel in `/admin/activity` (failures highlighted, no payloads).
 - CI job running the backend suite against PostgreSQL 16, with migrations applied twice.
