@@ -248,3 +248,34 @@ def test_expiring_token_is_refreshed(client, github):
         db.commit()
     assert client.get("/github/repositories").status_code == 200
     assert github.token_counter == 2  # code exchange + refresh
+
+
+def test_stale_session_reuses_rotated_expiring_token(client, github):
+    from datetime import UTC, datetime, timedelta
+
+    from app.config import get_settings
+    from app.security.crypto import get_cipher
+    from app.services import integrations
+
+    github.issue_expiring_tokens = True
+    sign_in(client, github)
+    with get_sessionmaker()() as db:
+        integration = db.scalar(select(GitHubIntegration))
+        assert integration is not None
+        integration_id = integration.id
+        integration.token_expires_at = datetime.now(UTC) - timedelta(minutes=1)
+        db.commit()
+
+    first, second = get_sessionmaker()(), get_sessionmaker()()
+    try:
+        first_integration = first.get(GitHubIntegration, integration_id)
+        second_integration = second.get(GitHubIntegration, integration_id)
+        assert first_integration is not None and second_integration is not None
+        settings, cipher = get_settings(), get_cipher()
+
+        assert integrations.access_token(first, settings, cipher, first_integration) == "ghu_token2"
+        assert integrations.access_token(second, settings, cipher, second_integration) == "ghu_token2"
+        assert github.token_counter == 2  # the stale second session did not refresh again
+    finally:
+        first.close()
+        second.close()
