@@ -68,12 +68,29 @@ def record_error(db: Session, integration: GitHubIntegration, message: str, *, s
 
 def access_token(db: Session, settings: Settings, cipher: TokenCipher, integration: GitHubIntegration) -> str:
     """Return a valid access token, refreshing an expiring GitHub App token."""
-    if integration.status == "disconnected" or not integration.access_token_encrypted:
+    access_token_encrypted = integration.access_token_encrypted
+    if integration.status == "disconnected" or access_token_encrypted is None:
         raise IntegrationUnavailable("GitHub is not connected.")
     expires = _aware(integration.token_expires_at)
+    if expires is None:
+        return cipher.decrypt(access_token_encrypted)
+    if expires - REFRESH_MARGIN <= datetime.now(UTC):
+        # GitHub rotates refresh tokens. Serialize refreshes so parallel jobs cannot
+        # both exchange the same token; reload after acquiring the lock in case another
+        # worker already refreshed this integration.
+        refreshed = db.scalar(
+            select(GitHubIntegration)
+            .where(GitHubIntegration.id == integration.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if refreshed is None or refreshed.status == "disconnected" or refreshed.access_token_encrypted is None:
+            raise IntegrationUnavailable("GitHub is not connected.")
+        integration = refreshed
+        access_token_encrypted = refreshed.access_token_encrypted
+        expires = _aware(refreshed.token_expires_at)
     if expires is None or expires - REFRESH_MARGIN > datetime.now(UTC):
-        return cipher.decrypt(integration.access_token_encrypted)
-
+        return cipher.decrypt(access_token_encrypted)
     refresh_expires = _aware(integration.refresh_token_expires_at)
     if not integration.refresh_token_encrypted or (refresh_expires and refresh_expires <= datetime.now(UTC)):
         record_error(db, integration, "GitHub token expired; reconnect GitHub.", status="error")

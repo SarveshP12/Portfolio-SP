@@ -9,6 +9,7 @@ Notable changes. Newest first. Format loosely follows *Keep a Changelog*.
 - Writing section and `/articles` now show real Medium stories from medium.com/@sarvesh.2005.1201 (public RSS, refreshed hourly). The draft placeholders are gone now that a published story exists. Medium tags about community service or volunteering now file under Personal Insights instead of the AI fallback. With a single article, the homepage lead card spans the full width.
 
 ### Fixed
+- Concurrent daily-sync jobs could refresh the same expiring GitHub token at once; the refresh-token rotation race could invalidate both the integration and its profile refresh. Refreshes now serialize on the integration row and reuse the latest stored token.
 - The site's fetch of admin writing entries had no timeout, so a sleeping free-tier backend could hold a page render for 30–60 s. It now gives up after 5 s like the other backend fetches and shows the Medium feed and code entries.
 - Admin console errors from validation failures now show the reason (e.g. "url: Not a LinkedIn link.") instead of "Request failed (422)".
 - Backend tests: the first test of a run got an empty SQLite schema because models were registered after the schema was created; `conftest.py` now imports `app.models` first (`pytest tests/test_public.py` failed alone before the fix).
