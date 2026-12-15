@@ -70,9 +70,28 @@ def access_token(db: Session, settings: Settings, cipher: TokenCipher, integrati
     """Return a valid access token, refreshing an expiring GitHub App token."""
     if integration.status == "disconnected" or not integration.access_token_encrypted:
         raise IntegrationUnavailable("GitHub is not connected.")
+
     expires = _aware(integration.token_expires_at)
     if expires is None or expires - REFRESH_MARGIN > datetime.now(UTC):
         return cipher.decrypt(integration.access_token_encrypted)
+
+    locked_integration = db.scalar(
+        select(GitHubIntegration)
+        .where(GitHubIntegration.id == integration.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_integration is None or locked_integration.status == "disconnected":
+        raise IntegrationUnavailable("GitHub is not connected.")
+
+    access_token_encrypted = locked_integration.access_token_encrypted
+    if not access_token_encrypted:
+        raise IntegrationUnavailable("GitHub is not connected.")
+
+    integration = locked_integration
+    expires = _aware(integration.token_expires_at)
+    if expires is None or expires - REFRESH_MARGIN > datetime.now(UTC):
+        return cipher.decrypt(access_token_encrypted)
 
     refresh_expires = _aware(integration.refresh_token_expires_at)
     if not integration.refresh_token_encrypted or (refresh_expires and refresh_expires <= datetime.now(UTC)):

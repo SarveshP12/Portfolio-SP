@@ -248,3 +248,41 @@ def test_expiring_token_is_refreshed(client, github):
         db.commit()
     assert client.get("/github/repositories").status_code == 200
     assert github.token_counter == 2  # code exchange + refresh
+
+
+def test_concurrent_expiring_token_refresh_uses_rotated_token_once(client, github, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.config import get_settings
+    from app.github import oauth
+    from app.security.crypto import get_cipher
+    from app.services import integrations
+
+    github.issue_expiring_tokens = True
+    sign_in(client, github)
+    with get_sessionmaker()() as db:
+        integration = db.scalar(select(GitHubIntegration))
+        integration.token_expires_at = datetime.now(UTC) - timedelta(minutes=1)
+        db.commit()
+
+    refreshed = oauth.TokenSet(
+        access_token="ghu_rotated",
+        refresh_token="ghr_rotated",
+        expires_at=datetime.now(UTC) + timedelta(hours=8),
+        refresh_token_expires_at=datetime.now(UTC) + timedelta(days=180),
+        scopes=None,
+    )
+    refresh_tokens = []
+
+    def refresh(_settings, refresh_token):
+        refresh_tokens.append(refresh_token)
+        return refreshed
+
+    monkeypatch.setattr(oauth, "refresh", refresh)
+    with get_sessionmaker()() as refresh_db, get_sessionmaker()() as stale_db:
+        integration = refresh_db.scalar(select(GitHubIntegration))
+        stale_integration = stale_db.scalar(select(GitHubIntegration))
+        assert integrations.access_token(refresh_db, get_settings(), get_cipher(), integration) == "ghu_rotated"
+        assert integrations.access_token(stale_db, get_settings(), get_cipher(), stale_integration) == "ghu_rotated"
+
+    assert refresh_tokens == ["ghr_refresh1"]
